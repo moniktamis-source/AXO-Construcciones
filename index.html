@@ -1914,39 +1914,125 @@ async function chequearModoCliente(){
 }
 
 function renderVistaCliente(cont, d){
+  // 03/12/2026 — Informe v2: colores y logo oficiales de AXO, avance por etapa,
+  // días de obra (lluvia/feriados), antes y ahora, esta semana y pagos.
+  // Los informes publicados antes de hoy no traen esos datos: esos bloques no se muestran.
   if(!d){ cont.innerHTML='<div style="padding:40px;text-align:center">Informe vacío.</div>'; return; }
+  const VERDE = '#3E4938', TOSTADO = '#C1B2A2', NARANJA = '#EA733D', NEGRO = '#212721', CLARO = '#F4F1EC', GRIS = '#7D8279';
+  const E = t => String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const card = (tit, body, extra) => `<div style="background:#fff;border-radius:14px;padding:18px;margin-bottom:14px;box-shadow:0 2px 10px rgba(0,0,0,.05);${extra||''}">
+      ${tit?`<div style="font-size:12px;font-weight:700;color:${GRIS};text-transform:uppercase;letter-spacing:1px;margin-bottom:12px">${tit}</div>`:''}${body}</div>`;
+  const barra = (v, col, h) => `<div style="background:#E6E1DA;border-radius:99px;height:${h||12}px;overflow:hidden"><div style="background:${col||VERDE};height:100%;width:${Math.max(0,Math.min(100,v||0))}%;border-radius:99px"></div></div>`;
+  const pill = (txt, tipo) => {
+    const st = { ok:`background:#E3EBDD;color:${VERDE}`, curso:'background:#FDE7DC;color:#B4501F', pend:`background:#EEE;color:${GRIS}` }[tipo];
+    return `<span style="font-size:11px;border-radius:99px;padding:2px 8px;white-space:nowrap;${st}">${txt}</span>`;
+  };
+  document.body.style.background = CLARO;
+  cont.style.background = CLARO;
   const av = d.avance || null;
-  const VERDE = '#4A6741';
 
+  // Encabezado
+  const fechaAct = d.actualizado ? new Date(d.actualizado).toLocaleDateString('es-PY',{day:'2-digit',month:'long',year:'numeric'}) : '';
+  const dato = (lbl, val) => val ? `<div style="font-size:11px;color:${TOSTADO};text-transform:uppercase;letter-spacing:.8px">${lbl}<b style="display:block;color:#fff;font-size:14px;text-transform:none;letter-spacing:0;margin-top:2px">${E(val)}</b></div>` : '';
+  const header = `<div style="background:${VERDE};color:#fff;padding:18px 18px 22px;border-radius:0 0 18px 18px">
+      <div style="max-width:732px;margin:0 auto">
+        <div role="img" aria-label="AXO Construcción y Vivienda" style="width:185px;height:88px;background:url(marketing/logo.png) -26px -75px/238px 238px no-repeat;margin:-12px 0 6px -10px"></div>
+        <div style="font-size:20px;font-weight:800;letter-spacing:.5px">Informe de avance de obra</div>
+        ${fechaAct?`<div style="color:${TOSTADO};font-size:13px;margin-top:4px">Actualizado el ${fechaAct}</div>`:''}
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:14px">
+          ${dato('Cliente', d.cliente)}${dato('Obra', d.proyecto)}${dato('Ubicación', d.ubicacion)}
+        </div>
+      </div></div>`;
+
+  // Avance general
   let avanceHtml = '';
   if(av){
-    avanceHtml = `
-      <div style="background:#fff;border-radius:14px;padding:20px;margin:16px 0;box-shadow:0 2px 10px rgba(0,0,0,0.05)">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <span style="font-weight:700;color:${VERDE}">Avance de obra</span>
-          <span style="font-size:26px;font-weight:800;color:${VERDE}">${av.pct}%</span>
-        </div>
-        <div style="background:#e8e8e4;border-radius:99px;height:14px;overflow:hidden">
-          <div style="background:${VERDE};height:100%;width:${av.pct}%;border-radius:99px;transition:width 0.6s"></div>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:16px">
-          <div style="background:#f4f4f2;border-radius:8px;padding:10px"><div style="font-size:11px;color:#888">Días transcurridos</div><div style="font-size:20px;font-weight:800;color:#333">${av.transcurridos}</div></div>
-          <div style="background:#f4f4f2;border-radius:8px;padding:10px"><div style="font-size:11px;color:#888">Días restantes</div><div style="font-size:20px;font-weight:800;color:#333">${av.restantes}</div></div>
-        </div>
-        <div style="display:flex;justify-content:space-between;margin-top:14px;font-size:13px;color:#666">
-          <span>Inicio: <strong>${av.inicioTxt}</strong></span>
-          <span>Fin estimado: <strong>${av.finTxt}</strong></span>
-        </div>
-        ${d.etapa?`<div style="margin-top:12px;text-align:center;background:#E6F1FB;color:#185FA5;border-radius:8px;padding:8px;font-weight:600">Etapa actual: ${d.etapa}</div>`:''}
-      </div>`;
+    avanceHtml = card('Avance general', `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;align-items:flex-end">
+        <span style="font-size:44px;font-weight:800;color:${VERDE};line-height:1">${av.pct}%</span>
+        ${d.etapa?`<span style="font-size:13px;color:${GRIS}">Etapa actual: <b style="color:${NEGRO}">${E(d.etapa)}</b></span>`:''}
+      </div>
+      <div style="margin:12px 0">${barra(av.pct)}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div style="background:${CLARO};border-radius:8px;padding:10px;font-size:11px;color:${GRIS}">Días transcurridos<b style="display:block;font-size:19px;color:${NEGRO}">${av.transcurridos}</b></div>
+        <div style="background:${CLARO};border-radius:8px;padding:10px;font-size:11px;color:${GRIS}">Días restantes<b style="display:block;font-size:19px;color:${NEGRO}">${av.restantes}</b></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:13px;color:${GRIS};margin-top:12px">
+        <span>Inicio: <b>${E(av.inicioTxt)}</b></span><span>Fin estimado: <b>${E(av.finTxt)}</b></span>
+      </div>`);
   }
 
+  // Días de obra
+  let diasHtml = '';
+  const di = d.dias;
+  if(di && (di.conRegistro || di.feriados)){
+    const box = (l,v) => `<div style="background:${CLARO};border-radius:8px;padding:10px;font-size:11px;color:${GRIS}">${l}<b style="display:block;font-size:19px;color:${NEGRO}">${v}</b></div>`;
+    let nota = '';
+    if(di.lluviaPerdidos && di.finSinLluviaTxt && av && di.finSinLluviaTxt !== av.finTxt){
+      nota = `<div style="font-size:13px;color:${GRIS};margin-top:12px;line-height:1.5">Los días de lluvia sin trabajo y los feriados ya están descontados: por eso el fin estimado pasó del <b>${E(di.finSinLluviaTxt)}</b> al <b style="color:${NEGRO}">${E(av.finTxt)}</b>.</div>`;
+    } else if(di.feriados){
+      nota = `<div style="font-size:13px;color:${GRIS};margin-top:12px;line-height:1.5">Los feriados ya están descontados en la fecha de fin estimada.</div>`;
+    }
+    diasHtml = card('Días de obra', `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">
+        ${di.conRegistro?box('Trabajados', di.trabajados):''}${di.conRegistro?box('Lluvia 🌧', di.lluvia):''}${box('Feriados', di.feriados)}
+      </div>${nota}`);
+  }
+
+  // Avance por etapa
+  let etapasHtml = '';
+  if(d.etapas && d.etapas.length){
+    let filas = '';
+    d.etapas.forEach(e=>{
+      if(e.pct == null) return;
+      const st = e.pct >= 100 ? pill('Terminada','ok') : (e.pct > 0 ? pill('En curso · '+e.pct+'%','curso') : pill('Pendiente','pend'));
+      filas += `<div style="margin-bottom:14px">
+        <div style="display:flex;align-items:center;gap:8px;font-size:14px"><span style="font-weight:800;color:${NARANJA};width:26px">${e.et}</span><span style="flex:1">${E(e.nombre)}</span>${st}</div>
+        <div style="margin:6px 0 0 34px">${barra(e.pct, (e.pct>0 && e.pct<100)?NARANJA:VERDE, 8)}</div></div>`;
+    });
+    if(filas) etapasHtml = card('Avance por etapa', filas);
+  }
+
+  // Antes y ahora
+  let aaHtml = '';
+  const aa = d.antesAhora;
+  if(aa && aa.antes && aa.ahora && aa.antes.img && aa.ahora.img){
+    const fch = f => f ? new Date(f+'T00:00:00').toLocaleDateString('es-PY',{day:'2-digit',month:'short'}) : '';
+    const fot = (f, lbl, col) => `<div><div style="border-radius:10px;overflow:hidden;background:#D9D3CA;aspect-ratio:4/3"><img src="${E(f.img)}" style="width:100%;height:100%;object-fit:cover;display:block" loading="lazy"></div>
+        <div style="font-size:12px;margin-top:6px;color:${GRIS}"><b style="color:${col}">${fch(f.fecha)}</b> · ${lbl}</div></div>`;
+    aaHtml = card('Antes y ahora', `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">${fot(aa.antes,'antes',NEGRO)}${fot(aa.ahora,'ahora',NARANJA)}</div>`);
+  }
+
+  // Esta semana
+  let semHtml = '';
+  const sm = d.semana || {};
+  const bloque = (tit, items, pide) => (items && items.length) ? `<div style="background:${pide?'#FDEFE7':CLARO};border-radius:10px;padding:12px 14px">
+      <div style="margin:0 0 6px;font-size:14px;font-weight:700;color:${pide?'#B4501F':NEGRO}">${tit}</div>
+      <ul style="margin:0;padding-left:18px;font-size:14px;line-height:1.6">${items.map(x=>`<li>${E(x)}</li>`).join('')}</ul></div>` : '';
+  const semBody = bloque('Lo que hicimos', sm.hicimos) + bloque('Lo que sigue', sm.sigue) + bloque('Necesitamos de su parte', sm.necesita, true);
+  if(semBody) semHtml = card('Esta semana', `<div style="display:grid;gap:10px">${semBody}</div>`);
+
+  // Pagos
+  let pagosHtml = '';
+  if(d.pagos && d.pagos.length){
+    const gs = n => '₲\u00a0' + Math.round(n||0).toLocaleString('es-PY');
+    let filas = '';
+    d.pagos.forEach((pg,i)=>{
+      const st = { pagado:pill('Pagado','ok'), parcial:pill('Pago parcial','curso'), proximo:pill('Próximo','curso'), pendiente:pill('Pendiente','pend') }[pg.estado] || '';
+      let sub = E(pg.cond);
+      if(d.mostrarMontos){
+        sub = (pg.estado==='pagado' ? 'Pagado: '+gs(pg.cobrado) : (pg.estado==='parcial' ? 'Pagado '+gs(pg.cobrado)+' de '+gs(pg.previsto) : gs(pg.previsto)+' · '+E(pg.cond)));
+      }
+      filas += `<div style="display:flex;align-items:center;gap:10px;padding:10px 0;${i<d.pagos.length-1?'border-bottom:1px solid #EEE;':''}font-size:14px">
+        <span style="font-weight:800;color:${VERDE};width:26px">${pg.et}</span>
+        <span style="flex:1">${E(pg.nombre)} · ${pg.pct}%<small style="display:block;color:${GRIS};font-size:12px">${sub}</small></span>${st}</div>`;
+    });
+    pagosHtml = card('Pagos por etapa', filas);
+  }
+
+  // Mensaje
   let comentarioHtml = '';
   if(d.comentario){
-    comentarioHtml = `<div style="background:#fff;border-radius:14px;padding:20px;margin:16px 0;box-shadow:0 2px 10px rgba(0,0,0,0.05);border-left:4px solid ${VERDE}">
-      <div style="font-weight:700;color:${VERDE};margin-bottom:8px">Mensaje de AXO Construcciones</div>
-      <div style="color:#444;line-height:1.6;white-space:pre-wrap">${(d.comentario||'').replace(/</g,'&lt;')}</div>
-    </div>`;
+    comentarioHtml = card('Mensaje de AXO Construcciones', `<div style="font-size:14px;line-height:1.6;white-space:pre-wrap;color:${NEGRO}">${E(d.comentario)}</div>`, `border-left:4px solid ${VERDE}`);
   }
 
   // Avances por día (nuevo formato). Compatibilidad: informes viejos traían d.fotos sueltas y d.video general.
@@ -2003,24 +2089,14 @@ function renderVistaCliente(cont, d){
   }
   if(!avancesHtml) avancesHtml = `<div style="text-align:center;color:#999;padding:20px">Pronto se cargarán los avances de tu obra.</div>`;
 
-  const fecha = d.actualizado ? new Date(d.actualizado).toLocaleDateString('es-PY') : '';
 
-  cont.innerHTML = `
-    <div style="background:${VERDE};color:#fff;padding:22px 16px;text-align:center">
-      <div style="font-size:26px;font-weight:800;letter-spacing:1px">AXO</div>
-      <div style="font-size:12px;opacity:0.85">Construcción y Vivienda</div>
-    </div>
-    <div style="max-width:680px;margin:0 auto;padding:16px">
-      <div style="background:#fff;border-radius:14px;padding:20px;box-shadow:0 2px 10px rgba(0,0,0,0.05)">
-        <div style="font-size:20px;font-weight:800;color:#333">${d.proyecto||d.cliente||'Obra'}</div>
-        ${d.cliente?`<div style="color:#666;margin-top:2px">Cliente: ${d.cliente}</div>`:''}
-        ${d.ubicacion?`<div style="color:#666">Ubicación: ${d.ubicacion}</div>`:''}
+  cont.innerHTML = `${header}
+    <div style="max-width:760px;margin:0 auto;padding:16px 14px 30px;font-family:Inter,system-ui,-apple-system,sans-serif;color:${NEGRO}">
+      ${avanceHtml}${diasHtml}${etapasHtml}${aaHtml}${semHtml}${pagosHtml}${comentarioHtml}
+      ${avancesHtml?`<div style="font-weight:700;color:${VERDE};margin:18px 4px 10px">Libro de obra</div>${avancesHtml}`:''}
+      <div style="text-align:center;font-size:12px;color:${GRIS};line-height:1.6;margin-top:18px">
+        <b style="color:${VERDE}">AXO Construcciones y Vivienda</b><br>Lambaré, Paraguay · Garantía escrita de 24 meses
       </div>
-      ${avanceHtml}
-      <div style="font-weight:700;color:${VERDE};margin:18px 4px 10px">Avances de tu obra</div>
-      ${avancesHtml}
-      ${comentarioHtml}
-      <div style="text-align:center;color:#aaa;font-size:11px;padding:16px 0">${fecha?'Actualizado: '+fecha:''}<br>AXO Construcciones y Vivienda</div>
     </div>`;
 }
 
@@ -7415,6 +7491,23 @@ const FERIADOS_PY_2026 = [
   { fecha: '2026-12-08', desc: 'Virgen de Caacupé' },
   { fecha: '2026-12-25', desc: 'Navidad' },
 ];
+// 03/12/2026 — Feriados 2027. Una obra que pasaba a 2027 no descontaba ningun
+// feriado del año nuevo. Fechas de ley; si un decreto traslada alguno (Paz del
+// Chaco, Boquerón), corregirlo a mano en el Calendario.
+const FERIADOS_PY_2027 = [
+  { fecha: '2027-01-01', desc: 'Año Nuevo' },
+  { fecha: '2027-03-01', desc: 'Día de los Héroes' },
+  { fecha: '2027-03-25', desc: 'Jueves Santo' },
+  { fecha: '2027-03-26', desc: 'Viernes Santo' },
+  { fecha: '2027-05-01', desc: 'Día del Trabajador' },
+  { fecha: '2027-05-14', desc: 'Independencia Nacional' },
+  { fecha: '2027-05-15', desc: 'Independencia Nacional' },
+  { fecha: '2027-06-12', desc: 'Paz del Chaco' },
+  { fecha: '2027-08-15', desc: 'Fundación de Asunción' },
+  { fecha: '2027-09-29', desc: 'Victoria de Boquerón' },
+  { fecha: '2027-12-08', desc: 'Virgen de Caacupé' },
+  { fecha: '2027-12-25', desc: 'Navidad' },
+];
 
 // ════════════════════════════════════════════════════════
 // UTILIDADES
@@ -10257,7 +10350,7 @@ function agregarFeriado() {
 }
 
 function cargarFeriadosParaguay() {
-  FERIADOS_PY_2026.forEach(f => {
+  FERIADOS_PY_2026.concat(FERIADOS_PY_2027).forEach(f => {
     if (!calConfig.feriados.includes(f.fecha)) {
       calConfig.feriados.push(f.fecha);
       if (!calConfig.feriadosData) calConfig.feriadosData = [];
@@ -17128,8 +17221,14 @@ function calcularAvanceObra(){
   });
   if (!maxDia) maxDia = calConfig.diasHabiles || 0;
   if (!maxDia) return null;
+  // 03/12/2026 — Los días hábiles perdidos por lluvia (Libro de Obra → registro
+  // semanal: tilde Lluvia y día no trabajado) corren la fecha de fin.
+  const _dias = diasObraInforme(fi);
+  const maxDiaSinLluvia = maxDia;
+  maxDia += _dias.lluviaPerdidos;
   const res = diasHabilesACalendario(maxDia, fi);
   if(!res){ return null; }
+  const resSinLluvia = _dias.lluviaPerdidos ? diasHabilesACalendario(maxDiaSinLluvia, fi) : res;
   const fin = res.fechaFin;
   const totalDias = res.diasCalendario;
   const hoy = new Date(); hoy.setHours(0,0,0,0);
@@ -17140,15 +17239,215 @@ function calcularAvanceObra(){
   if(transcurridos > totalDias) transcurridos = totalDias;
   let restantes = totalDias - transcurridos;
   if(restantes < 0) restantes = 0;
-  let pct = totalDias>0 ? Math.round((transcurridos/totalDias)*100) : 0;
+  // 03/12/2026 — Antes el % era días transcurridos / días totales: subía aunque
+  // la obra estuviera parada. Ahora sale del CRONOGRAMA REAL, ponderado por costo
+  // (misma base que "Avance de COSTO de obra según fechas reales").
+  const porEtapa = avanceEtapasCronoReal(fi, _dias.lluviaPerdidos);
+  let pct = porEtapa ? porEtapa.general : (totalDias>0 ? Math.round((transcurridos/totalDias)*100) : 0);
   if(pct>100) pct=100; if(pct<0) pct=0;
   return {
     pct, transcurridos, restantes, totalDias,
     fechaInicio: ini, fechaFin: fin,
     inicioTxt: ini.toLocaleDateString('es-PY'),
-    finTxt: fin.toLocaleDateString('es-PY')
+    finTxt: fin.toLocaleDateString('es-PY'),
+    etapas: porEtapa ? porEtapa.etapas : null,
+    dias: _dias,
+    finSinLluviaTxt: (resSinLluvia && resSinLluvia.fechaFin) ? resSinLluvia.fechaFin.toLocaleDateString('es-PY') : ''
   };
 }
+
+// ── INFORME CLIENTE v2 (03/12/2026) ─────────────────────────────────────
+// Nombres de etapa para el cliente (lo que cubre cada etapa según ETAPA_INFO).
+const ETAPAS_CLIENTE = {
+  C1: { obra:'Obra gruesa',               pago:'Anticipo' },
+  C2: { obra:'Revoques e instalaciones',  pago:'Avance' },
+  C3: { obra:'Terminaciones',             pago:'Avance' },
+  R : { obra:'Entrega',                   pago:'Saldo final' },
+};
+const ETAPAS_COND_CLIENTE = {
+  C1:'Al firmar el contrato',
+  C2:'Al llegar al 35% de la obra',
+  C3:'Al llegar al 70% de la obra',
+  R :'Al entregar la obra',
+};
+
+// Días hábiles transcurridos entre el inicio y hoy (respeta feriados y días laborales).
+function diasHabilesTranscurridos(fi){
+  if(!fi) return 0;
+  const f = new Date(fi); f.setHours(0,0,0,0);
+  const hoy = new Date(); hoy.setHours(0,0,0,0);
+  let n = 0, guard = 0;
+  while(f <= hoy && guard < 4000){ if(esDiaLaboral(f)) n++; f.setDate(f.getDate()+1); guard++; }
+  return n;
+}
+
+// Días de obra desde el Libro (registro semanal) y el Calendario (feriados).
+function diasObraInforme(fi){
+  const out = { trabajados:0, lluvia:0, lluviaPerdidos:0, feriados:0, conRegistro:false };
+  try{
+    const o = getLibro();
+    (o.semanas||[]).forEach(s=>{
+      (s.dias||[]).forEach(d=>{
+        out.conRegistro = true;
+        if(d.estado==='trab') out.trabajados++;
+        if(d.lluvia){ out.lluvia++; if(d.estado!=='trab') out.lluviaPerdidos++; }
+      });
+    });
+  }catch(e){}
+  try{
+    if(fi){
+      const ini = new Date(fi); ini.setHours(0,0,0,0);
+      const hoy = new Date(); hoy.setHours(0,0,0,0);
+      (calConfig.feriados||[]).forEach(fs=>{
+        const f = new Date(fs+'T00:00:00');
+        if(f >= ini && f <= hoy && (calConfig.diasSemana||[]).includes(f.getDay())) out.feriados++;
+      });
+    }
+  }catch(e){}
+  return out;
+}
+
+// % por etapa desde el cronograma real, ponderado por costo. Un rubro marcado
+// "hecho" en un corte administrativo cuenta 100%; si el corte tiene un % mayor
+// al del calendario, manda el corte.
+function avanceEtapasCronoReal(fi, lluviaPerdidos){
+  const rubros = rubrosDelPresupuesto();
+  if(!rubros.length) return null;
+  const diaHoy = Math.max(0, diasHabilesTranscurridos(fi) - (lluviaPerdidos||0));
+  const corte = {};
+  (cortesAdmin||[]).forEach(c=>(c.items||[]).forEach(it=>{
+    const v = it.hecho ? 100 : (parseFloat(it.pct)||0);
+    corte[it.cod] = Math.max(corte[it.cod]||0, v);
+  }));
+  const tot = { C1:0, C2:0, C3:0, R:0 }, hecho = { C1:0, C2:0, C3:0, R:0 };
+  let T = 0, H = 0;
+  rubros.forEach(r=>{
+    const c = cronogramaReal[r.cod] || cronograma[r.cod];
+    const costo = r.costo || 0;
+    if(costo <= 0) return;
+    let fr = 0;
+    if(c){
+      const ini = c.inicioDia || 1, dur = c.duracionDias || 1;
+      fr = (diaHoy - ini + 1) / dur;
+    }
+    fr = Math.max(0, Math.min(1, fr));
+    if(corte[r.cod] != null) fr = Math.max(fr, corte[r.cod]/100);
+    const et = tot[r.et] != null ? r.et : 'C3';
+    tot[et] += costo; hecho[et] += costo*fr; T += costo; H += costo*fr;
+  });
+  if(T <= 0) return null;
+  const etapas = {};
+  ['C1','C2','C3'].forEach(et=>{ etapas[et] = tot[et] > 0 ? Math.round(hecho[et]/tot[et]*100) : null; });
+  // R (entrega): si no tiene rubros propios, se completa cuando termina todo lo demás.
+  etapas.R = tot.R > 0 ? Math.round(hecho.R/tot.R*100) : (Math.round(H/T*100) >= 100 ? 100 : 0);
+  return { general: Math.round(H/T*100), etapas };
+}
+
+// Pagos por etapa para el cliente: previsto (misma fórmula que Flujo) y cobrado real.
+function pagosParaInforme(){
+  try{
+    const c = calcular();
+    const plan = planPagoActivo();
+    const base = (c.pf||0) - (c.cobroExtraTotal||0);
+    const lista = ['C1','C2','C3','R'].map(et=>{
+      const extra = (c.cobroExtraAdicionalesByEtapa && c.cobroExtraAdicionalesByEtapa[et]) || 0;
+      const previsto = Math.round(base*(plan[et]||0)/100 + extra);
+      const cobrado = Math.round(parseFloat(cobrosReales[et])||0);
+      let estado = 'pendiente';
+      if(previsto > 0 && cobrado >= previsto*0.995) estado = 'pagado';
+      else if(cobrado > 0) estado = 'parcial';
+      return { et, nombre: ETAPAS_CLIENTE[et].pago, pct: plan[et]||0, cond: ETAPAS_COND_CLIENTE[et], previsto, cobrado, estado };
+    });
+    const prox = lista.find(p=>p.estado!=='pagado');
+    if(prox && prox.estado==='pendiente') prox.estado = 'proximo';
+    return lista;
+  }catch(e){ console.warn('pagosParaInforme', e); return []; }
+}
+
+// Etapa actual para el cliente: la primera que no está terminada (informe v2).
+function etapaActualCliente(avance){
+  if(avance && avance.etapas){
+    const et = ['C1','C2','C3','R'].find(e=> avance.etapas[e] != null && avance.etapas[e] < 100);
+    return et ? ETAPAS_CLIENTE[et].obra : 'Obra finalizada';
+  }
+  return etapaActualObra(avance ? avance.pct : 0);
+}
+// Editor del informe v2 en la pestaña: etapas, días, semana, antes/ahora y pagos.
+function htmlEditorInformeV2(inf, avance){
+  const esc2 = t => String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+  let h = '';
+  // Resumen de etapas y días (solo lectura: sale del cronograma real y del Libro)
+  if(avance && avance.etapas){
+    h += '<div class="card"><div class="card-header verde2">Avance por etapa y días de obra (lo que verá el cliente)</div><div class="card-body">';
+    h += '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">';
+    ['C1','C2','C3','R'].forEach(et=>{
+      const v = avance.etapas[et];
+      h += '<div style="background:#F1EFE8;border-radius:6px;padding:8px"><div style="font-size:11px;color:#666">'+et+' · '+ETAPAS_CLIENTE[et].obra+'</div><div style="font-size:18px;font-weight:800;color:#3E4938">'+(v==null?'—':v+'%')+'</div></div>';
+    });
+    h += '</div>';
+    const d = avance.dias;
+    h += '<div style="font-size:12px;color:#555;margin-top:10px;line-height:1.6">Días trabajados: <b>'+d.trabajados+'</b> · Lluvia: <b>'+d.lluvia+'</b> ('+d.lluviaPerdidos+' sin trabajar, corren el fin) · Feriados: <b>'+d.feriados+'</b>'+
+         (d.lluviaPerdidos && avance.finSinLluviaTxt ? ' · Fin sin lluvia: '+avance.finSinLluviaTxt+' → con lluvia: <b>'+avance.finTxt+'</b>' : '')+
+         (d.conRegistro ? '' : '<br><span style="color:#C05000">Para contar trabajados y lluvia, cargá el registro semanal en el Libro de Obra.</span>')+'</div>';
+    h += '</div></div>';
+  }
+  // Esta semana
+  const ta = (campo, ph) => '<textarea onchange="setInformeCampo(\''+campo+'\',this.value)" placeholder="'+ph+'" style="width:100%;border:1px solid #e0e0e0;border-radius:6px;padding:9px;font-size:14px;resize:vertical;min-height:70px;box-sizing:border-box">'+esc2(inf[campo]||'')+'</textarea>';
+  h += '<div class="card"><div class="card-header dark">Esta semana (una línea por ítem)</div><div class="card-body">'+
+    '<div style="font-size:13px;font-weight:700;margin-bottom:4px">Lo que hicimos</div>'+ta('semHicimos','Ej: Levantamos las paredes del dormitorio 2')+
+    '<div style="font-size:13px;font-weight:700;margin:10px 0 4px">Lo que sigue</div>'+ta('semSigue','Ej: Estructura del techo')+
+    '<div style="font-size:13px;font-weight:700;margin:10px 0 4px;color:#B4501F">Necesitamos de su parte</div>'+ta('semNecesita','Ej: Elegir la cerámica del baño — antes del 5/12')+
+    '<div style="font-size:11px;color:#888;margin-top:6px">Lo que quede vacío no se muestra al cliente.</div>'+
+    '</div></div>';
+  // Antes y ahora: se eligen de las fotos del Libro (las de la cámara se suben ahí)
+  const fotos = [];
+  try{
+    (getLibro().entradas||[]).forEach(e=>{
+      (e.fotos||[]).forEach(img=>{ if(!esVideoMedia(img)) fotos.push({ img: srcMedia(img), fecha: e.fecha||'' }); });
+    });
+  }catch(e){}
+  fotos.sort((a,b)=> String(b.fecha).localeCompare(String(a.fecha)));
+  const sel = (f, cual) => inf[cual] && inf[cual].img === f.img;
+  let grilla = '';
+  fotos.slice(0,40).forEach((f,i)=>{
+    const a = sel(f,'fotoAntes'), n = sel(f,'fotoAhora');
+    grilla += '<div style="width:130px;border:2px solid '+(a?'#7D8279':(n?'#EA733D':'#e0e0e0'))+';border-radius:8px;overflow:hidden">'+
+      '<img src="'+f.img+'" loading="lazy" style="width:130px;height:92px;object-fit:cover;display:block">'+
+      '<div style="font-size:11px;color:#666;padding:3px 6px">'+(f.fecha?new Date(f.fecha+'T00:00:00').toLocaleDateString('es-PY'):'')+'</div>'+
+      '<div style="display:flex">'+
+        '<button onclick="elegirFotoAntesAhora(\'fotoAntes\','+i+')" style="flex:1;border:none;padding:5px;font-size:11px;cursor:pointer;background:'+(a?'#7D8279':'#eee')+';color:'+(a?'#fff':'#333')+'">Antes</button>'+
+        '<button onclick="elegirFotoAntesAhora(\'fotoAhora\','+i+')" style="flex:1;border:none;padding:5px;font-size:11px;cursor:pointer;background:'+(n?'#EA733D':'#eee')+';color:'+(n?'#fff':'#333')+'">Ahora</button>'+
+      '</div></div>';
+  });
+  _fotosAntesAhoraCache = fotos.slice(0,40);
+  h += '<div class="card"><div class="card-header dark">Antes y ahora (fotos de la cámara)</div><div class="card-body">'+
+    '<p style="font-size:13px;color:#666;margin-top:0">Subí la captura de la cámara al Libro de Obra (mismo ángulo cada semana) y elegí acá cuál es "Antes" y cuál "Ahora". Si falta una de las dos, el cliente no ve este bloque.</p>'+
+    (grilla ? '<div style="display:flex;gap:10px;flex-wrap:wrap">'+grilla+'</div>' : '<div style="color:#999;font-size:13px">Todavía no hay fotos en el Libro de Obra.</div>')+
+    ((inf.fotoAntes||inf.fotoAhora) ? '<button class="btn btn-outline btn-sm" style="margin-top:10px" onclick="limpiarAntesAhora()">Quitar selección</button>' : '')+
+    '</div></div>';
+  // Pagos
+  const pagos = pagosParaInforme();
+  const LBL = { pagado:'Pagado', parcial:'Pago parcial', proximo:'Próximo', pendiente:'Pendiente' };
+  let filas = '';
+  pagos.forEach(pg=>{
+    filas += '<tr><td style="padding:5px 8px;font-weight:700">'+pg.et+'</td><td>'+pg.nombre+' · '+pg.pct+'%</td><td class="num">'+fmtN(pg.previsto)+'</td><td class="num">'+fmtN(pg.cobrado)+'</td><td>'+LBL[pg.estado]+'</td></tr>';
+  });
+  h += '<div class="card"><div class="card-header dark">Pagos por etapa (sale de Flujo → cobrado real)</div><div class="card-body" style="overflow-x:auto">'+
+    '<label style="display:flex;align-items:center;gap:8px;font-size:14px;margin-bottom:10px;cursor:pointer">'+
+      '<input type="checkbox" '+(inf.ocultarMontos?'':'checked')+' onchange="setInformeCampo(\'ocultarMontos\',!this.checked)"> Mostrar los montos al cliente (si lo desmarcás, ve solo el estado)</label>'+
+    '<table class="tbl"><thead><tr><th>Etapa</th><th>Pago</th><th class="num">Previsto ₲</th><th class="num">Cobrado ₲</th><th>Estado</th></tr></thead><tbody>'+filas+'</tbody></table>'+
+    '</div></div>';
+  return h;
+}
+let _fotosAntesAhoraCache = [];
+function elegirFotoAntesAhora(cual, i){
+  const f = _fotosAntesAhoraCache[i]; if(!f) return;
+  const inf = getInforme(); inf[cual] = { img: f.img, fecha: f.fecha }; saveInforme(inf); renderInformeCliente();
+}
+function limpiarAntesAhora(){
+  const inf = getInforme(); delete inf.fotoAntes; delete inf.fotoAhora; saveInforme(inf); renderInformeCliente();
+}
+function lineasInforme(t){ return String(t||'').split('\n').map(x=>x.trim()).filter(Boolean); }
 
 // Etapa actual estimada según % (simple, basada en etapas de pago)
 function etapaActualObra(pct){
@@ -17241,8 +17540,20 @@ async function publicarInformeNube(){
     ubicacion: document.getElementById('p-ubicacion')?.value||'',
     comentario: comentario,
     avance: avance,
-    etapa: avance ? etapaActualObra(avance.pct) : '',
+    etapa: avance ? etapaActualCliente(avance) : '',
     avances: avancesInf,
+    // 03/12/2026 — Informe v2: etapas, días, semana, antes/ahora y pagos.
+    v2: true,
+    etapas: (avance && avance.etapas) ? ['C1','C2','C3','R'].map(et=>({ et, nombre: ETAPAS_CLIENTE[et].obra, pct: avance.etapas[et] })) : [],
+    dias: avance ? { trabajados: avance.dias.trabajados, lluvia: avance.dias.lluvia, lluviaPerdidos: avance.dias.lluviaPerdidos, feriados: avance.dias.feriados, conRegistro: avance.dias.conRegistro, finSinLluviaTxt: avance.finSinLluviaTxt } : null,
+    semana: {
+      hicimos: lineasInforme(inf.semHicimos),
+      sigue: lineasInforme(inf.semSigue),
+      necesita: lineasInforme(inf.semNecesita)
+    },
+    antesAhora: (inf.fotoAntes && inf.fotoAhora) ? { antes: inf.fotoAntes, ahora: inf.fotoAhora } : null,
+    pagos: pagosParaInforme(),
+    mostrarMontos: inf.ocultarMontos ? false : true,
     actualizado: new Date().toISOString()
   };
   try{
@@ -17341,7 +17652,7 @@ function exportarInformeClientePDF(){
       <div class="kpi" style="background:#E8F0E5"><div class="kl">Avance</div><div class="kv" style="color:#4A6741">${avance.pct}%</div></div>
       <div class="kpi"><div class="kl">Días transcurridos</div><div class="kv">${avance.transcurridos}</div></div>
       <div class="kpi"><div class="kl">Días restantes</div><div class="kv">${avance.restantes}</div></div>
-      <div class="kpi" style="background:#E6F1FB"><div class="kl">Etapa</div><div class="kv" style="font-size:14px;color:#185FA5">${etapaActualObra(avance.pct)}</div></div>
+      <div class="kpi" style="background:#E6F1FB"><div class="kl">Etapa</div><div class="kv" style="font-size:14px;color:#185FA5">${etapaActualCliente(avance)}</div></div>
     </div><div style="font-size:12px;color:#666;margin-top:6px">Inicio: <strong>${avance.inicioTxt}</strong> · Fin estimado: <strong>${avance.finTxt}</strong></div>`;
   }
   let fotosHtml='';
@@ -17397,7 +17708,7 @@ function renderInformeCliente(){
       '<div style="background:#E8F0E5;border-radius:6px;padding:8px"><div style="font-size:11px;color:#666">Avance</div><div style="font-size:18px;font-weight:800;color:#4A6741">'+avance.pct+'%</div></div>'+
       '<div style="background:#F1EFE8;border-radius:6px;padding:8px"><div style="font-size:11px;color:#666">Dias transcurridos</div><div style="font-size:18px;font-weight:800">'+avance.transcurridos+'</div></div>'+
       '<div style="background:#F1EFE8;border-radius:6px;padding:8px"><div style="font-size:11px;color:#666">Dias restantes</div><div style="font-size:18px;font-weight:800">'+avance.restantes+'</div></div>'+
-      '<div style="background:#E6F1FB;border-radius:6px;padding:8px"><div style="font-size:11px;color:#666">Etapa</div><div style="font-size:13px;font-weight:700;color:#185FA5">'+etapaActualObra(avance.pct)+'</div></div>'+
+      '<div style="background:#E6F1FB;border-radius:6px;padding:8px"><div style="font-size:11px;color:#666">Etapa</div><div style="font-size:13px;font-weight:700;color:#185FA5">'+etapaActualCliente(avance)+'</div></div>'+
       '</div><div style="font-size:12px;color:#666">Inicio: <strong>'+avance.inicioTxt+'</strong> - Fin estimado: <strong>'+avance.finTxt+'</strong></div>';
   } else {
     avanceHtml = '<div class="alert alert-warn" style="margin:10px 0">Carga la fecha de inicio y el calendario en el Cronograma para mostrar el avance automatico.</div>';
@@ -17459,6 +17770,8 @@ function renderInformeCliente(){
 
     '<div class="card"><div class="card-header verde2">Avance (automatico del cronograma)</div>'+
       '<div class="card-body">'+avanceHtml+'</div></div>'+
+
+    htmlEditorInformeV2(inf, avance)+
 
     '<div class="card"><div class="card-header dark">Mensaje para el cliente</div>'+
       '<div class="card-body">'+
