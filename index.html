@@ -11911,6 +11911,42 @@ function calcularNecesidades() {
   // necesidades igual que un adicional, marcada con 🔧 para no confundirla.
   (adicionales || []).filter(a=>a&&(a.tipo==='cliente'||a.tipo==='correccion')&&(a.cod||a.manual)).forEach(ad => {
     const cant = parseFloat(ad.cant) || 0;
+    // 16/12/2026 — CORRECCIÓN NEGATIVA: resta en Compras lo que sobra del cómputo.
+    // Descuenta de las MISMAS filas de la lista (mismas claves), así que lotes,
+    // compras ya cargadas, adjudicaciones y certificaciones siguen enganchados.
+    // Solo baja la cantidad necesaria; nunca deja una fila por debajo de 0.
+    if (cant < 0 && ad.tipo === 'correccion' && ad.cod && !ad.manual) {
+      const etR = etapaRubro[ad.cod] || ETAPA_AUTO[ad.cod] || 'C3';
+      const bk = etapas[etR] || etapas.C3;
+      const quitar = -cant;
+      const marcar = (row, q) => {
+        if (!row || q <= 0) return;
+        const nueva = Math.max(0, (row.cant || 0) - q);
+        const qReal = (row.cant || 0) - nueva;
+        row.cant = nueva;
+        row.costo = Math.max(0, (row.costo || 0) - qReal * (row.precio || 0));
+        row.restaCorreccion = (row.restaCorreccion || 0) + qReal;
+        if (!/🔧 −/.test(row.nombre || '')) row.nombre = (row.nombre || '') + ' (🔧 − corrección)';
+      };
+      if (IS_SUB.has(ad.cod)) {
+        const sr = bk.sub.find(x => x && x.cod === ad.cod);
+        if (sr) {
+          const nueva = Math.max(0, (sr.cant || 0) - quitar);
+          const frac = (sr.cant > 0) ? (nueva / sr.cant) : 0;
+          sr.costo = (sr.costo || 0) * frac; sr.cant = nueva;
+          sr.desc = (sr.desc || '') + ' (🔧 − corrección)';
+        }
+        return;
+      }
+      const receta = recetaVigente(ad.cod);
+      if (!receta) return;
+      (receta.materiales || []).forEach(item => {
+        const id = (tip === 'superior' && item.idSup) ? item.idSup : item.id;
+        marcar(bk.mat[id], item.cant * quitar);
+      });
+      (receta.mo || []).forEach(item => marcar(bk.mo[item.id], item.cant * quitar));
+      return;
+    }
     if (cant <= 0) return;
     const esCorr = ad.tipo === 'correccion';
     const ico = esCorr ? '🔧 ' : '➕ ';
