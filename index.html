@@ -1205,6 +1205,7 @@
         <button class="btn btn-sm banco-subtab" data-sub="rendimientos" onclick="showBancoSubtab('rendimientos')">⚙ Rendimientos</button>
         <button class="btn btn-sm banco-subtab" data-sub="rubros" onclick="showBancoSubtab('rubros')">📋 Rubros (precio final)</button>
         <button class="btn btn-sm banco-subtab" data-sub="especificaciones" onclick="showBancoSubtab('especificaciones')">📐 Especificaciones</button>
+        <button class="btn btn-sm banco-subtab" data-sub="renombrados" onclick="showBancoSubtab('renombrados')" title="Trabajos que en alguna obra se llamaron distinto al rubro del Banco: sirven para decidir rubros nuevos">📚 Renombrados en obras</button>
       </div>
       <button class="btn btn-sm" style="margin:0;background:#4A6741;color:#fff;font-weight:600" onclick="guardarBanco()">💾 Guardar Banco</button>
       <button class="btn btn-sm" style="margin:0;background:#1D6F42;color:#fff" onclick="exportarBancoExcel()">📊 Exportar Excel</button>
@@ -1338,6 +1339,15 @@
           <tbody id="banco-body"></tbody>
         </table>
       </div>
+    </div>
+  </div>
+
+  <div id="bancosub-renombrados" class="banco-page" style="display:none">
+    <div class="card">
+      <div class="card-header" style="background:#6A4C93">📚 RUBROS RENOMBRADOS EN OBRAS
+        <div style="font-size:12px;font-weight:400;opacity:0.9">Trabajos que en una obra se presupuestaron con el costo de un rubro parecido y se llamaron distinto en los documentos. Esta lista solo lee las obras: no cambia el Banco. Si un trabajo se repite, podés crear el rubro nuevo.</div>
+      </div>
+      <div class="card-body" id="renombrados-body"></div>
     </div>
   </div>
 
@@ -1821,6 +1831,8 @@
         <option value="especificacion">📐 Especificación Técnica</option>
       </select>
     </div>
+
+    <div id="docRubrosPanel"></div>
 
     <div id="documentoContenido" style="background:white;padding:20px;border-radius:8px;">
     </div>
@@ -7130,6 +7142,87 @@ let adicionales = []; // [{ id, cod, cant, tipo: 'cliente'|'correccion', etapa }
 let subcontratos = {}; // cod -> precio subcontrato
 let vencimientos = { actaEntrega: '', subcontratos: {} }; // actaEntrega: 'YYYY-MM-DD'; subcontratos: cod -> 'YYYY-MM-DD' (vencimiento de cuota)
 let hitos = []; // [{id, texto, fecha:'YYYY-MM-DD', estado:'pendiente'|'cumplido'}]
+// 15/12/2026 — NOMBRES DE TRABAJOS PARA DOCUMENTOS (fuente única por obra)
+// El nombre del Banco es interno. Si en una obra el trabajo se acuerda con otro
+// nombre (ej. "Pilar de ladrillo prensado visto" en vez de "Pilar de hormigón
+// armado"), se cambia UNA vez en el panel del Contrato y lo toman el Contrato,
+// la Certificación al Cliente y el Check List. Es solo texto: no toca el Banco,
+// las recetas, los costos ni el snapshot congelado.
+let nombresDoc = {};          // cod -> nombre para documentos de esta obra
+let contratoGuardado = null;  // { html, fecha } contrato editado y guardado
+let especObra = {};           // 16/12/2026 — cod -> texto de Especificación Técnica adaptado a ESTA obra (el Banco no se toca)
+let docsGuardados = {};       // 16/12/2026 — { manual:{html,fecha} } otros documentos editados y guardados en la obra
+function nombreDocRubro(cod, base) {
+  const t = String((nombresDoc && nombresDoc[cod]) || '').trim();
+  return t || base || '';
+}
+// 16/12/2026 — el nombre se corrige directo en el texto (Contrato y Oferta).
+// Cada nombre va en un <span class="nom-doc"> editable; al salir del campo se
+// guarda en nombresDoc y pasa a todos los documentos de la obra.
+function _escNom(t){ return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function spanNombreDoc(cod, base) {
+  const cambiado = !!String((nombresDoc && nombresDoc[cod]) || '').trim();
+  return `<span class="nom-doc${cambiado ? ' nom-doc-cambiado' : ''}" contenteditable="true" spellcheck="false" data-cod="${_escNom(cod)}" data-base="${_escNom(base)}" title="Clic para cambiar el nombre de este trabajo. Pasa al Contrato, la Oferta, la Certificación y el Check List.">${_escNom(nombreDocRubro(cod, base))}</span>`;
+}
+(function(){
+  try {
+    const st = document.createElement('style');
+    st.textContent = '.nom-doc{border-bottom:1px dotted #6A4C93;cursor:text;outline:none;padding:0 1px}'
+      + '.nom-doc:focus{background:#EDE7F6;border-bottom:1px solid #6A4C93}'
+      + '.nom-doc-cambiado{background:#FFF8E1}'
+      + '.esp-doc{outline:none;border:1px dashed transparent;border-radius:4px;padding:2px 4px;cursor:text}'
+      + '.esp-doc:hover{border-color:#C9B8E0}.esp-doc:focus{border-color:#6A4C93;background:#F7F3FB}'
+      + '@media print{.nom-doc,.nom-doc-cambiado,.esp-doc{border:none!important;background:none!important;padding:0!important}}';
+    document.head.appendChild(st);
+  } catch(e) {}
+  document.addEventListener('keydown', e => {
+    const es = e.target && e.target.closest && e.target.closest('.esp-doc');
+    if (es && (e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
+      e.preventDefault();
+      const r = document.createRange(); r.selectNodeContents(es);
+      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      return;
+    }
+    const el = e.target && e.target.closest && e.target.closest('.nom-doc');
+    if (!el) return;
+    if (e.key === 'Enter') { e.preventDefault(); el.blur(); return; }
+    // Ctrl+A dentro de un nombre selecciona SOLO ese nombre (no todo el contrato)
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
+      e.preventDefault();
+      const r = document.createRange(); r.selectNodeContents(el);
+      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    }
+  });
+  document.addEventListener('focusout', e => {
+    const es = e.target && e.target.closest && e.target.closest('.esp-doc');
+    if (es) {
+      const cod = es.getAttribute('data-cod');
+      const base = String(((typeof especificaciones !== 'undefined' && especificaciones[cod]) || {}).texto || '').trim();
+      const txt = String(es.innerText || '').replace(/\u00a0/g, ' ').trim();
+      if (!especObra) especObra = {};
+      const antes = especObra[cod];
+      if (!txt || txt === base) delete especObra[cod]; else especObra[cod] = txt;
+      if (antes !== especObra[cod]) {
+        es.classList.toggle('nom-doc-cambiado', !!especObra[cod]);
+        if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
+        if (typeof mostrarToastGuardado === 'function') mostrarToastGuardado('✅ Especificación de esta obra guardada (el Banco no cambia)');
+      }
+      return;
+    }
+    const el = e.target && e.target.closest && e.target.closest('.nom-doc');
+    if (!el) return;
+    const cod = el.getAttribute('data-cod'), base = el.getAttribute('data-base') || '';
+    const txt = String(el.innerText || '').replace(/\s+/g, ' ').trim();
+    if (!txt || txt === base) {
+      if (nombresDoc && nombresDoc[cod]) { delete nombresDoc[cod]; if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento(); }
+      el.innerText = base; el.classList.remove('nom-doc-cambiado');
+      return;
+    }
+    if (nombresDoc && nombresDoc[cod] === txt) return;
+    if (typeof setNombreDoc === 'function') setNombreDoc(cod, txt);
+    el.classList.add('nom-doc-cambiado');
+  });
+})();
 let cortesAdmin = []; // [{id, fecha:'YYYY-MM-DD', creado:ISOString, items:[{cod, pct, hecho}]}]
 let etapasPct = { C1:35, C2:35, C3:25, R:5 };
 let etapaRubro = {}; // cod -> etapa asignada manualmente
@@ -9197,7 +9290,7 @@ function renderCosteo() {
     html += `<tr>
       <td style="font-size:11px;color:#888;font-style:italic">${cod.startsWith('MU')?'Muralla':cod.startsWith('PI')?'Piscina':cod.startsWith('EN')||cod.startsWith('CO')?'Exterior':'Casa'}</td>
       <td><span style="font-weight:600;font-size:12px">${cod}</span></td>
-      <td>${desc}</td>
+      <td>${spanNombreDoc(cod, desc)}${(nombresDoc && String(nombresDoc[cod]||'').trim()) ? `<div style="font-size:10px;color:#999">costo base: ${desc}</div>` : ''}</td>
       <td class="center">${unid}</td>
       <td>
         <input type="number" value="${congelado ? (cant||'') : (cantidades[cod]||'')}" ${disAttr}
@@ -9440,8 +9533,8 @@ function textosHojaCaracteristicas() {
     const items = [], faltan = [];
     c.rubros.forEach(ru => {
       const t = ((especificaciones[ru.cod] || {}).texto || '').trim();
-      if (t) items.push({ cod:ru.cod, desc:ru.desc, texto:t });
-      else faltan.push({ cod:ru.cod, desc:ru.desc });
+      if (t) items.push({ cod:ru.cod, desc:nombreDocRubro(ru.cod, ru.desc), texto:t });
+      else faltan.push({ cod:ru.cod, desc:nombreDocRubro(ru.cod, ru.desc) });
     });
     let plano = c.cat + ' — ₲ ' + fmtN(c.monto) + '\n\n';
     items.forEach(it => { plano += '• ' + it.desc + ': ' + it.texto + '\n'; });
@@ -9589,7 +9682,7 @@ function renderOfertaCosteo() {
 
     html += `<tr${rowBg}>
       <td class="center">${n}</td>
-      <td>${desc}${indicador}</td>
+      <td>${nombreDocRubro(cod, desc)}${indicador}</td>
       <td class="center">${unid}</td>
       <td class="num">${cant>0?fmtN(cant):'gl'}</td>
       <td class="num" style="font-weight:600">${precioRubro>0?fmtN(Math.round(precioRubro)):'—'}</td>
@@ -14838,7 +14931,7 @@ function rubrosOfertaPorEtapa() {
   //    de REFERENCIA daba 0 y desaparecia entero de la Certificacion al Cliente.
   rubrosDelPresupuesto(tip).forEach(r => {
     const venta = r.costo * factor;
-    (res[r.et] = res[r.et] || []).push({ cat:r.cat, desc:r.desc, monto:venta });
+    (res[r.et] = res[r.et] || []).push({ cat:r.cat, cod:r.cod, desc:nombreDocRubro(r.cod, r.desc), monto:venta });
   });
   // Adicionales cliente (se cobran aparte, con su margen)
   (adicionales||[]).filter(a=>a&&a.tipo==='cliente'&&(a.cod||a.manual)).forEach(ad=>{
@@ -18169,7 +18262,7 @@ function renderOfertaPreview() {
     n++; itemN++;
     const bg = itemN % 2 === 0 ? '#F8FAF8' : '#FFFFFF';
     html += `<tr style="background:${bg};border-bottom:1px solid #eee">
-      <td style="padding:6px 10px">${desc}</td>
+      <td style="padding:6px 10px">${spanNombreDoc(cod, desc)}</td>
       <td style="padding:6px 6px;text-align:center;color:#666">${unid}</td>
       <td style="padding:6px 6px;text-align:right">${cant > 0 ? fmtN(cant) : 'gl'}</td>
       <td style="padding:6px 6px;text-align:right;color:#1565C0">${cant > 0 ? fmtN(precioUnit) : '—'}</td>
@@ -18757,7 +18850,7 @@ function exportarExcel() {
     const cat=r.cat, cod=r.cod, desc=r.desc, unid=r.unid, isSub=r.isSub, cant=r.cant;
     const mat=r.mat, mo=r.mo, tot=r.costo;
     if (cat!==prevCat) { csv+=`\n${cat}\n`; prevCat=cat; }
-    csv+=`${cod},"${desc}",${unid},${cant},${isSub?'SUB':mat},${isSub?'':mo},${Math.round(tot)}\n`;
+    csv+=`${cod},"${nombreDocRubro(cod, desc).replace(/"/g,'""')}",${unid},${cant},${isSub?'SUB':mat},${isSub?'':mo},${Math.round(tot)}\n`;
   });
   csv+=`\n\nCOSTO DIRECTO,,,,,,${Math.round(cd)}\n`;
   csv+=`PRECIO FINAL,,,,,,${Math.round(pf)}\n`;
@@ -19196,6 +19289,64 @@ function showBancoSubtab(name) {
   if (name === 'rendimientos') { poblarSelectRubros(); renderEditorReceta(); renderResumenRecetas(); }
   if (name === 'rubros') renderBanco();
   if (name === 'especificaciones') renderEspecificaciones();
+  if (name === 'renombrados') renderRenombradosObras();
+}
+
+// 16/12/2026 — aprende de lo que se cambió en cada obra (nombres y textos), sin tocar el Banco
+function renderRenombradosObras() {
+  const cont = document.getElementById('renombrados-body');
+  if (!cont) return;
+  const proys = (typeof getProyectosGuardados === 'function') ? getProyectosGuardados() : {};
+  const grupos = {}; // clave: nombre normalizado + cod base
+  Object.entries(proys).forEach(([nomProy, d]) => {
+    if (!d) return;
+    const nd = d.nombresDoc || {}, eo = d.especObra || {};
+    const cods = new Set([...Object.keys(nd), ...Object.keys(eo)]);
+    cods.forEach(cod => {
+      const row = getBancoRow(cod);
+      const base = row ? row[2] : cod;
+      const nom = String(nd[cod] || '').trim() || base;
+      const k = nom.toLowerCase() + '|' + cod;
+      if (!grupos[k]) grupos[k] = { nom, cod, base, cat: row ? row[0] : '', unid: row ? row[3] : '', obras: [], textos: [] };
+      grupos[k].obras.push(nomProy);
+      if (eo[cod]) grupos[k].textos.push(eo[cod]);
+    });
+  });
+  const lista = Object.values(grupos).sort((a, b) => b.obras.length - a.obras.length || a.nom.localeCompare(b.nom));
+  if (!lista.length) {
+    cont.innerHTML = '<p style="color:#888;font-size:13px">Todavía no hay obras con nombres o especificaciones cambiadas. Cuando cambies un nombre en el Contrato, la Oferta o el Costeo, aparece acá.</p>';
+    return;
+  }
+  const esc = (t) => String(t == null ? '' : t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const existe = (nom) => banco.some(r => String(r[2]).trim().toLowerCase() === nom.trim().toLowerCase());
+  let h = `<table class="tbl"><thead><tr><th>Nombre usado en la obra</th><th>Rubro del Banco usado de base (costo)</th><th class="center">Veces</th><th>Obras</th><th>Especificación adaptada</th><th></th></tr></thead><tbody>`;
+  lista.forEach((g, idx) => {
+    const ya = existe(g.nom);
+    h += `<tr>
+      <td><strong>${esc(g.nom)}</strong></td>
+      <td style="font-size:12px">${esc(g.cod)} — ${esc(g.base)} <span style="color:#999">(${esc(g.unid)})</span></td>
+      <td class="center"><strong>${g.obras.length}</strong></td>
+      <td style="font-size:11px;color:#555">${g.obras.map(esc).join('<br>')}</td>
+      <td style="font-size:11px;color:#555;max-width:320px">${g.textos.length ? esc(g.textos[0]).slice(0, 220) + (g.textos[0].length > 220 ? '…' : '') : '—'}</td>
+      <td>${ya ? '<span style="font-size:11px;color:#4A6741">✓ ya existe en el Banco</span>'
+               : `<button class="btn btn-sm btn-outline" onclick="crearRubroDesdeRenombrado(${idx})" title="Abre el formulario de rubro nuevo con estos datos. La receta la armás vos.">➕ Crear rubro</button>`}</td>
+    </tr>`;
+  });
+  h += '</tbody></table>';
+  cont.innerHTML = h;
+  window._renombradosLista = lista;
+}
+
+function crearRubroDesdeRenombrado(idx) {
+  const g = (window._renombradosLista || [])[idx];
+  if (!g) return;
+  showBancoSubtab('rendimientos');
+  abrirNuevoRubro();
+  const sc = document.getElementById('nr-categoria'); if (sc && g.cat) sc.value = g.cat;
+  const nn = document.getElementById('nr-nombre'); if (nn) nn.value = g.nom;
+  const su = document.getElementById('nr-unidad');
+  if (su && g.unid && [...su.options].some(o => o.value === g.unid)) su.value = g.unid;
+  alert('Revisá categoría, nombre y unidad, y tocá Crear. Después armá su receta.\nRubro que se usó de base para el costo: ' + g.cod + ' — ' + g.base + '.\nEl Banco recién cambia cuando vos confirmás.');
 }
 
 // ── SUB-TAB: MATERIALES ──────────────────────────────────
@@ -19636,6 +19787,10 @@ function serializarProyectoActual() {
     vencimientos:     JSON.parse(JSON.stringify(vencimientos)),
     hitos:            JSON.parse(JSON.stringify(hitos)),
     cortesAdmin:      JSON.parse(JSON.stringify(cortesAdmin)),
+    nombresDoc:       JSON.parse(JSON.stringify(nombresDoc || {})),
+    contratoGuardado: contratoGuardado ? JSON.parse(JSON.stringify(contratoGuardado)) : null,
+    especObra:        JSON.parse(JSON.stringify(especObra || {})),
+    docsGuardados:    JSON.parse(JSON.stringify(docsGuardados || {})),
   };
 }
 
@@ -19694,6 +19849,10 @@ function aplicarProyectoSerializado(data) {
   vencimientos     = data.vencimientos ? JSON.parse(JSON.stringify(data.vencimientos)) : { actaEntrega:'', subcontratos:{} };
   hitos            = data.hitos ? JSON.parse(JSON.stringify(data.hitos)) : [];
   cortesAdmin      = data.cortesAdmin ? JSON.parse(JSON.stringify(data.cortesAdmin)) : [];
+  nombresDoc       = data.nombresDoc ? JSON.parse(JSON.stringify(data.nombresDoc)) : {};
+  contratoGuardado = data.contratoGuardado ? JSON.parse(JSON.stringify(data.contratoGuardado)) : null;
+  especObra        = data.especObra ? JSON.parse(JSON.stringify(data.especObra)) : {};
+  docsGuardados    = data.docsGuardados ? JSON.parse(JSON.stringify(data.docsGuardados)) : {};
 
   // REGLA: una obra aprobada se sella sola al abrirse. Ver autoSellarSnapshot().
   if (autoSellarSnapshot() && typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
@@ -19977,7 +20136,7 @@ function nuevoProyectoVacio() {
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
   estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = [];
   vencimientos = { actaEntrega:'', subcontratos:{} };
-  hitos = []; cortesAdmin = [];
+  hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
   ['p-cliente','p-proyecto','p-ubicacion','p-contacto'].forEach(id => { const el = document.getElementById(id); if (el) el.value=''; });
   const tipEl = document.getElementById('p-tipologia'); if (tipEl) tipEl.value = 'basico';
   actualizarProyecto();
@@ -20180,7 +20339,7 @@ function confirmarImportExcel() {
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
   estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = [];
   vencimientos = { actaEntrega:'', subcontratos:{} };
-  hitos = []; cortesAdmin = [];
+  hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
 
   const clienteEl = document.getElementById('p-cliente'); if (clienteEl) clienteEl.value = nombreProyecto || '';
   ['p-proyecto','p-ubicacion','p-contacto'].forEach(id => { const el = document.getElementById(id); if (el) el.value=''; });
@@ -20417,7 +20576,7 @@ function crearProyectoDesdePlantilla(nombre) {
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
   estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = [];
   vencimientos = { actaEntrega:'', subcontratos:{} };
-  hitos = []; cortesAdmin = [];
+  hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
 
   const tipEl = document.getElementById('p-tipologia'); if (tipEl) tipEl.value = plantilla.tipologia || 'basico';
   const clienteEl = document.getElementById('p-cliente'); if (clienteEl) clienteEl.value = nombreProyecto || '';
@@ -20523,6 +20682,7 @@ const glComponentes = {
 };
 
 function cargarDocumento(tipo) {
+  { const _pnl = document.getElementById('docRubrosPanel'); if (_pnl) _pnl.innerHTML = ''; }
   if (!tipo) {
     document.getElementById('documentoContenido').innerHTML = '';
     document.getElementById('botonesDocumento').style.display = 'none';
@@ -20626,7 +20786,7 @@ function generarSeccionesCheckList() {
         if (prefijos.includes(prefijo)) {
           const row = getBancoRow(cod);
           if (row) {
-            rubrosEnGrupo.push({ cod, nombre: row[2] });
+            rubrosEnGrupo.push({ cod, nombre: nombreDocRubro(cod, row[2]) });
           } else {
             console.warn('[CheckList] No se encontró banco row para:', cod);
           }
@@ -20686,9 +20846,15 @@ function generarSeccionesCheckList() {
 
 // ── MANUAL DE MANTENIMIENTO ──
 
-function generarManualMantenimiento() {
+function generarManualMantenimiento(forzar) {
+  // 16/12/2026 — manual guardado en la obra: se abre tal como se guardó
+  if (docsGuardados && docsGuardados.manual && docsGuardados.manual.html && !forzar) {
+    document.getElementById('documentoContenido').innerHTML = docsGuardados.manual.html;
+    renderPanelNombresDoc();
+    return;
+  }
   const html = `
-<div class="checklist-container">
+<div class="checklist-container" contenteditable="true" style="outline:none">
   <div class="checklist-header">
     <h2>MANUAL BÁSICO DE MANTENIMIENTO</h2>
     <div class="checklist-info">
@@ -20717,6 +20883,7 @@ function generarManualMantenimiento() {
 </div>
   `;
   document.getElementById('documentoContenido').innerHTML = html;
+  renderPanelNombresDoc();
 }
 
 function generarSeccionesManual() {
@@ -20902,7 +21069,110 @@ function numeroALetras(n) {
   return partes.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-function generarContrato() {
+// Lista de trabajos del contrato (cláusula segunda), por categoría
+function rubrosParaDocumentos() {
+  const out = [], vistos = {};
+  Object.entries(cantidades).forEach(([cod, cant]) => {
+    if ((parseFloat(cant) || 0) > 0) {
+      const row = getBancoRow(cod);
+      if (row && !vistos[cod]) { vistos[cod] = 1; out.push({ cod, cat: row[0], desc: row[2] }); }
+    }
+  });
+  try {
+    rubrosDelPresupuesto().forEach(r => {
+      if (!vistos[r.cod]) { vistos[r.cod] = 1; out.push({ cod: r.cod, cat: r.cat, desc: r.desc }); }
+    });
+  } catch (e) {}
+  return out;
+}
+
+function htmlCaracteristicasContrato() {
+  const cats = {};
+  Object.entries(cantidades).forEach(([cod, cant]) => {
+    if ((parseFloat(cant) || 0) > 0) {
+      const row = getBancoRow(cod);
+      if (row) {
+        if (!cats[row[0]]) cats[row[0]] = [];
+        cats[row[0]].push(spanNombreDoc(cod, row[2]));
+      }
+    }
+  });
+  let h = '';
+  Object.entries(cats).forEach(([cat, items]) => { h += `<strong>${cat}:</strong> ${items.join(', ')}.<br>`; });
+  return h || 'Según cómputo y presupuesto adjunto.';
+}
+
+function refrescarCaracteristicasContrato() {
+  const el = document.getElementById('contrato-caracteristicas');
+  if (el) { el.setAttribute('contenteditable', 'false'); el.innerHTML = htmlCaracteristicasContrato(); }
+}
+
+function _escDoc(t) {
+  return String(t == null ? '' : t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function setNombreDoc(cod, v) {
+  v = String(v || '').trim();
+  if (!nombresDoc) nombresDoc = {};
+  if (v) nombresDoc[cod] = v; else delete nombresDoc[cod];
+  if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
+  if (typeof mostrarToastGuardado === 'function') mostrarToastGuardado('✅ Nombre actualizado en Contrato, Oferta, Certificación y Check List');
+  // si el contrato guardado está abierto, que quede guardado con el nombre nuevo
+  if (contratoGuardado && (document.getElementById('tipoDocumento') || {}).value === 'contrato' && document.getElementById('contrato-caracteristicas')) {
+    contratoGuardado.html = document.getElementById('documentoContenido').innerHTML;
+  }
+}
+
+function regenerarContratoDesdeSistema() {
+  if (contratoGuardado && !confirm('Se descarta el texto guardado del contrato y se vuelve a generar desde el sistema. Los nombres de los trabajos se mantienen. ¿Seguir?')) return;
+  contratoGuardado = null;
+  if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
+  generarContrato(true);
+}
+
+function regenerarManualDesdeSistema() {
+  if (!confirm('Se descarta el manual guardado y se vuelve a generar desde el sistema. ¿Seguir?')) return;
+  if (docsGuardados) delete docsGuardados.manual;
+  if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
+  generarManualMantenimiento(true);
+}
+
+function renderPanelNombresDoc() {
+  const p = document.getElementById('docRubrosPanel');
+  if (!p) return;
+  const tipo = (document.getElementById('tipoDocumento') || {}).value;
+  const caja = (html) => `<div style="padding:10px 14px;background:#F3EEF8;border-left:4px solid #6A4C93;border-radius:6px;font-size:12px;margin-bottom:12px;line-height:1.6">${html}</div>`;
+  const nCamb = Object.keys(nombresDoc || {}).filter(k => String(nombresDoc[k] || '').trim()).length;
+  const txtCamb = nCamb ? ' · <strong>' + nCamb + ' nombre' + (nCamb > 1 ? 's' : '') + ' cambiado' + (nCamb > 1 ? 's' : '') + '</strong> (resaltados en amarillo).' : '';
+  const sinBanco = ' <em>Es solo para los documentos de esta obra: el Banco de Precios y sus rubros no cambian.</em>';
+  if (tipo === 'contrato') {
+    const estado = contratoGuardado
+      ? `💾 Contrato guardado el <strong>${new Date(contratoGuardado.fecha).toLocaleString('es-PY')}</strong>: se abre tal como lo guardaste.
+         <button class="btn btn-outline btn-sm" style="margin-left:8px" onclick="regenerarContratoDesdeSistema()">🔄 Volver a generar desde el sistema</button>`
+      : `✏️ Contrato generado desde el sistema. Si editás el texto, tocá <strong>💾 Guardar Borrador</strong> para que quede guardado en la obra.`;
+    p.innerHTML = caja(`${estado}<br>🔤 Los <span style="border-bottom:1px dotted #6A4C93">nombres de los trabajos</span> (cláusula segunda) se cambian haciendo clic sobre ellos: el cambio pasa a la Oferta, la Certificación al Cliente, el Check List y las Especificaciones Técnicas. Dejalo vacío para volver al nombre del Banco.${txtCamb}${sinBanco}`);
+  } else if (tipo === 'especificacion') {
+    const nEsp = Object.keys(especObra || {}).length;
+    p.innerHTML = caja(`🔤 Hacé clic en el <span style="border-bottom:1px dotted #6A4C93">nombre</span> o en el <strong>texto</strong> de cada rubro para adaptarlo a esta obra. Se guarda solo al salir del campo.${txtCamb}${nEsp ? ' · <strong>' + nEsp + ' texto' + (nEsp > 1 ? 's' : '') + ' adaptado' + (nEsp > 1 ? 's' : '') + '</strong>.' : ''} Borrá el texto para volver al del Banco.${sinBanco}`);
+  } else if (tipo === 'manual') {
+    const g = docsGuardados && docsGuardados.manual;
+    p.innerHTML = caja(g
+      ? `💾 Manual guardado el <strong>${new Date(g.fecha).toLocaleString('es-PY')}</strong>: se abre tal como lo guardaste.
+         <button class="btn btn-outline btn-sm" style="margin-left:8px" onclick="regenerarManualDesdeSistema()">🔄 Volver a generar desde el sistema</button>`
+      : `✏️ Manual generado desde el sistema. Podés editar cualquier texto (por ej. cuidados del ladrillo visto en vez de hormigón) y tocar <strong>💾 Guardar Borrador</strong> para que quede guardado en la obra.${sinBanco}`);
+  } else {
+    p.innerHTML = '';
+  }
+}
+
+function generarContrato(forzar) {
+  // 15/12/2026 — contrato guardado: se abre tal como se firmó
+  if (contratoGuardado && contratoGuardado.html && !forzar) {
+    document.getElementById('documentoContenido').innerHTML = contratoGuardado.html;
+    refrescarCaracteristicasContrato();
+    renderPanelNombresDoc();
+    return;
+  }
   const c = calcular();
   const pf = c.pf || 0;
   const cliente = document.getElementById('p-cliente').value || '____________';
@@ -20916,21 +21186,8 @@ function generarContrato() {
   const e = planPagoActivo();
   const m1 = pf * e.C1 / 100, m2 = pf * e.C2 / 100, m3 = pf * e.C3 / 100, mr = pf * e.R / 100;
 
-  // Lista de características desde los rubros cargados
-  let caracteristicas = '';
-  const cats = {};
-  Object.entries(cantidades).forEach(([cod, cant]) => {
-    if ((parseFloat(cant) || 0) > 0) {
-      const row = getBancoRow(cod);
-      if (row) {
-        if (!cats[row[0]]) cats[row[0]] = [];
-        cats[row[0]].push(row[2]);
-      }
-    }
-  });
-  Object.entries(cats).forEach(([cat, items]) => {
-    caracteristicas += `<strong>${cat}:</strong> ${items.join(', ')}.<br>`;
-  });
+  // Lista de características: nombres para documentos de esta obra
+  const caracteristicas = htmlCaracteristicasContrato();
 
   const html = `
 <div class="checklist-container" contenteditable="false">
@@ -20946,7 +21203,7 @@ function generarContrato() {
     <p><strong>CLÁUSULA PRIMERA:</strong> El presente contrato tiene por objeto establecer los derechos y obligaciones que asumen las partes, y a cuyo fiel cumplimiento se obligan.</p>
 
     <p><strong>CLÁUSULA SEGUNDA:</strong> El CONTRATANTE encomienda al PROFESIONAL la construcción de una vivienda${tipologia ? ' tipología ' + tipologia : ''} en la modalidad tipo Llave en mano, con las siguientes características:</p>
-    <p style="font-size:12px;background:#f7f7f4;padding:10px;border-radius:6px">${caracteristicas || 'Según cómputo y presupuesto adjunto.'}</p>
+    <p id="contrato-caracteristicas" contenteditable="false" style="font-size:12px;background:#f7f7f4;padding:10px;border-radius:6px">${caracteristicas}</p>
     <p><strong>No incluyen:</strong> contramarcos, pintura impermeabilizante, muralla, vereda, circulación peatonal, ni todo lo que se encuentre como entorno no mencionado. Se adjunta planilla de cómputo y presupuesto.</p>
 
     <p><strong>CLÁUSULA TERCERA: CONOCIMIENTO Y ACEPTACIÓN DE LA OBRA.</strong> El PROFESIONAL acepta realizar el trabajo encomendado, comprometiéndose a la entrega conforme al acuerdo; a mantener personal obrero experimentado bajo su dependencia; y a seguir las reglas del buen arte de la construcción, evitando asentamientos, fisuras, humedad en paredes y pisos, respetando dimensiones, nivelaciones, linealidades, verticalidades y pendientes de drenaje. <em>Nota: la aparición de fisuras menores a 1,5 mm se considerará admisible siempre que su número no sea elevado.</em></p>
@@ -20985,6 +21242,7 @@ function generarContrato() {
 </div>
   `;
   document.getElementById('documentoContenido').innerHTML = html;
+  renderPanelNombresDoc();
 }
 
 // ── GARANTÍA ESCRITA DE OBRA ──
@@ -21111,15 +21369,19 @@ function generarEspecificacionTecnica() {
       prevCat = cat;
     }
     const e = especificaciones[cod] || {};
-    const texto = (e.texto && e.texto.trim())
-      ? e.texto.replace(/</g,'&lt;').replace(/\n/g,'<br>')
-      : '<em style="color:#999">(sin especificación cargada — completala en Banco › Especificaciones)</em>';
-    const fotoHtml = e.foto ? `<div><img src="${e.foto}" style="max-width:180px;max-height:130px;border-radius:6px;border:1px solid #ddd;margin-top:6px"></div>` : '';
+    // 16/12/2026 — el texto se adapta a ESTA obra (especObra); el Banco no se toca
+    const txtObra = String((especObra && especObra[cod]) || '').trim();
+    const txtBase = String(e.texto || '').trim();
+    const txtUsar = txtObra || txtBase;
+    const texto = `<div class="esp-doc${txtObra ? ' nom-doc-cambiado' : ''}" contenteditable="true" data-cod="${_escNom(cod)}" title="Clic para adaptar este texto a esta obra. No cambia el Banco.">`
+      + (txtUsar ? txtUsar.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\n/g,'<br>') : '')
+      + `</div>` + (txtUsar ? '' : '<em style="color:#999;font-size:11px">(sin especificación en el Banco — podés escribirla arriba para esta obra)</em>');
+    const fotoHtml = (e.foto && !txtObra) ? `<div><img src="${e.foto}" style="max-width:180px;max-height:130px;border-radius:6px;border:1px solid #ddd;margin-top:6px"></div>` : '';
     const pdfHtml = e.pdf ? `<div style="margin-top:4px"><a href="${e.pdf}" download="${e.pdfNombre||(cod+'.pdf')}" style="font-size:11px;color:#1565C0">📎 ${e.pdfNombre||'Ficha técnica PDF'}</a></div>` : '';
     cuerpo += `<tr style="border-bottom:1px solid #eee">
       <td style="padding:8px 10px;vertical-align:top;width:230px">
-        <strong style="font-size:13px">${desc}</strong>
-        <div style="font-size:11px;color:#777">${cod} · unidad: ${unid}</div>
+        <strong style="font-size:13px">${spanNombreDoc(cod, desc)}</strong>
+        <div style="font-size:11px;color:#777">unidad: ${unid}</div>
       </td>
       <td style="padding:8px 10px;vertical-align:top;font-size:12px;line-height:1.5">
         ${texto}${fotoHtml}${pdfHtml}
@@ -21143,6 +21405,7 @@ function generarEspecificacionTecnica() {
 </div>`;
 
   document.getElementById('documentoContenido').innerHTML = html;
+  renderPanelNombresDoc();
 }
 
 async function guardarDocumentoBorrador() {
@@ -21150,6 +21413,18 @@ async function guardarDocumentoBorrador() {
   if (!tipo) {
     alert('Selecciona un documento primero');
     return;
+  }
+  // 15/12/2026 — el contrato editado queda guardado en la obra
+  if (tipo === 'manual') {
+    if (!docsGuardados) docsGuardados = {};
+    docsGuardados.manual = { html: document.getElementById('documentoContenido').innerHTML, fecha: new Date().toISOString() };
+    if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
+    renderPanelNombresDoc();
+  }
+  if (tipo === 'contrato') {
+    contratoGuardado = { html: document.getElementById('documentoContenido').innerHTML, fecha: new Date().toISOString() };
+    if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
+    renderPanelNombresDoc();
   }
   
   const contenido = {
