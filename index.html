@@ -22007,28 +22007,67 @@ function marcarCambiosContratoEn(el) {
   });
 }
 
-// ── Lista de la cláusula segunda del contrato ──
-function htmlCaracteristicasSegunContrato() {
-  const cats = {};
-  rubrosSegunContrato().forEach(r => {
-    if (!cats[r.cat]) cats[r.cat] = [];
-    const nom = r.manual ? _escDoc(r.desc) : spanNombreDoc(r.cod, r.desc);
-    cats[r.cat].push(ctrMarca(r, nom));
+// ── Lista de la cláusula segunda: se edita directo en el contrato ──
+// Lo que se imprime es la lista de trabajos. Los controles (cantidad, quitar,
+// agregar) se ven solo en pantalla y no salen al imprimir.
+let _editandoContrato = false;
+function editarTrabajosContrato() { _editandoContrato = true; try { refrescarCaracteristicasContrato(); } catch(e) {} }
+function htmlListaContratoEditable() {
+  const tip = document.getElementById('p-tipologia')?.value || 'basico';
+  const ET = ['C1','C2','C3','R'];
+  const optEt = (v) => ET.map(e => `<option value="${e}" ${e === v ? 'selected' : ''}>${e}</option>`).join('');
+  const ctl = (html) => `<span class="ctr-noprint ctr-ctl">${html}</span>`;
+  const num = (v, on, t) => `<input type="number" step="any" min="0" value="${Math.round((parseFloat(v)||0) * 1000) / 1000}" title="${t||'Cantidad'}" style="width:62px;text-align:right;font-size:11px;padding:1px 3px;border:1px solid #ccc;border-radius:3px" onchange="${on}">`;
+  const btn = (txt, on, t) => `<button type="button" title="${t}" style="font-size:10px;padding:0 5px;margin-left:2px;border:1px solid #bbb;border-radius:3px;background:#fff;cursor:pointer" onclick="${on}">${txt}</button>`;
+  const cats = {}, orden = [];
+  const quit = {};
+  const push = (cat, h, quitado) => { if (!cats[cat]) { cats[cat] = []; quit[cat] = []; orden.push(cat); } (quitado ? quit[cat] : cats[cat]).push(h); };
+  rubrosSegunContrato(tip, { todos: true }).forEach(r => {
+    if (r.manual) return;
+    const cod = _escNom(r.cod);
+    if (r.contrato && r.cant <= 0) {
+      push(r.cat, ctl(`<s style="color:#999">${_escDoc(nombreDocRubro(r.cod, r.desc))}</s> <em style="color:#C00000;font-size:11px">quitado</em>${r.cantOrig > 0 ? btn('↩', `setCantContrato('${cod}', ${r.cantOrig})`, 'Volver a ponerlo') : ''}`), true);
+      return;
+    }
+    push(r.cat, ctrMarca(r, spanNombreDoc(r.cod, r.desc))
+      + ctl(` ${num(r.cant, `setCantContrato('${cod}', this.value)`)} <span style="font-size:11px;color:#777">${_escDoc(r.unid)}</span>${btn('✕', `setCantContrato('${cod}', 0)`, 'Quitar del contrato')}`));
   });
-  cambiosContrato().filter(a => a.tipo === 'cliente' && (parseFloat(a.cant) || 0) > 0).forEach(a => {
-    const ai = adicInfo(a); if (!ai.ok) return;
-    const k = 'ADICIONALES DEL CONTRATO';
-    if (!cats[k]) cats[k] = [];
-    cats[k].push('<span class="ctr-cambio" title="Cambio del contrato">' + _escDoc(a.manual ? (a.nombre || ai.desc) : ai.desc) + '</span>');
+  cambiosContrato().filter(a => a.manual).forEach(a => {
+    const cat = a.tipo === 'cliente' ? 'ADICIONALES DEL CONTRATO' : 'TRABAJOS AGREGADOS EN EL CONTRATO';
+    const id = a.id;
+    push(cat, `<span class="ctr-cambio" contenteditable="true" spellcheck="false" style="outline:none;border-bottom:1px dotted #8D6E00" title="Escribí el nombre del trabajo" onblur="if(this.innerText.trim()!==(cambiosContrato().find(x=>x.id==='${id}')||{}).nombre) setCampoCambioContrato('${id}','nombre',this.innerText.trim())">${_escDoc(a.nombre || '')}</span>`
+      + ctl(` ${num(a.cant, `setCampoCambioContrato('${id}','cant',this.value)`)}
+        <input type="text" value="${_escNom(a.unidad || 'gl')}" title="Unidad" style="width:34px;font-size:11px;padding:1px 3px;border:1px solid #ccc;border-radius:3px" onchange="setCampoCambioContrato('${id}','unidad',this.value)">
+        ${num(a.precio, `setCampoCambioContrato('${id}','precio',this.value)`, 'Tu costo por unidad (₲)').replace('width:62px','width:90px')}
+        <select title="Va a" style="font-size:11px" onchange="setCampoCambioContrato('${id}','clase',this.value)"><option value="mo" ${a.clase === 'mo' ? 'selected' : ''}>Mano de obra</option><option value="mat" ${a.clase === 'mat' ? 'selected' : ''}>Material</option><option value="sub" ${a.clase === 'sub' ? 'selected' : ''}>Subcontrato</option></select>
+        <select title="Etapa" style="font-size:11px" onchange="setCampoCambioContrato('${id}','etapa',this.value)">${optEt(a.etapa || 'C3')}</select>
+        <label style="font-size:11px" title="Se cobra aparte como adicional y sube el total"><input type="checkbox" ${a.tipo === 'cliente' ? 'checked' : ''} onchange="setCampoCambioContrato('${id}','cobra',this.checked)">se cobra</label>${btn('✕', `quitarCambioContrato('${id}')`, 'Quitar')}`));
   });
   let h = '';
-  Object.entries(cats).forEach(([cat, items]) => { h += `<strong>${cat}:</strong> ${items.join(', ')}.<br>`; });
-  return h || 'Según cómputo y presupuesto adjunto.';
+  orden.forEach(cat => {
+    const q = quit[cat].length ? ' ' + quit[cat].join(' ') : '';
+    if (cats[cat].length) h += `<strong>${cat}:</strong> ${cats[cat].join(', ')}.${q}<br>`;
+    else h += `<span class="ctr-noprint"><strong>${cat}:</strong>${q}<br></span>`;
+  });
+  if (!h) h = 'Según cómputo y presupuesto adjunto.';
+  const opBanco = banco.filter(r => r && r[1]).map(r => `<option value="${_escNom(r[1])}">${_escDoc(r[1] + ' — ' + r[2])}</option>`).join('');
+  let pf = 0, delta = 0;
+  try { pf = calcular().pf || 0; } catch(e) {}
+  cambiosContrato().forEach(a => { if (a.tipo !== 'correccion') return; const ai = adicInfo(a, tip); if (ai.ok) delta += (parseFloat(a.cant) || 0) * (ai.mat + ai.mo); });
+  h += `<span class="ctr-noprint" style="display:block;margin-top:8px;padding-top:6px;border-top:1px dashed #ccc;font-size:11px">
+    <select id="ctr-banco-sel" style="max-width:300px;font-size:11px"><option value="">— Agregar un trabajo del Banco —</option>${opBanco}</select>
+    <input id="ctr-banco-cant" type="number" step="any" min="0" value="1" style="width:55px;text-align:right;font-size:11px" title="Cantidad">
+    ${btn('➕ Agregar', 'agregarDelBancoContrato()', 'Agregar al contrato')} ${btn('➕ Trabajo nuevo', 'agregarTrabajoNuevoContrato()', 'Trabajo que no está en el Banco')}
+    ${hayCambiosContrato() ? `<span style="display:block;margin-top:4px;color:#555">Lo amarillo es lo cambiado y sale así en todos los documentos. Precio del contrato: ₲ ${fmtN(Math.round(pf))} · tu costo ${delta >= 0 ? 'sube' : 'baja'} ₲ ${fmtN(Math.round(Math.abs(delta)))}. Los controles y el amarillo no se imprimen.</span>` : ''}
+  </span>`;
+  return h;
 }
 (function(){
   const orig = htmlCaracteristicasContrato;
   htmlCaracteristicasContrato = function() {
-    return hayCambiosContrato() ? htmlCaracteristicasSegunContrato() : orig.apply(this, arguments);
+    if (hayCambiosContrato() || _editandoContrato) return htmlListaContratoEditable();
+    return orig.apply(this, arguments)
+      + `<span class="ctr-noprint" style="display:block;margin-top:6px"><button type="button" style="font-size:11px;padding:2px 8px;border:1px solid #6A4C93;border-radius:4px;background:#fff;cursor:pointer" onclick="editarTrabajosContrato()">✏️ Agregar, quitar o cambiar trabajos</button></span>`;
   };
 })();
 
@@ -22169,30 +22208,39 @@ function setOfertaVersion(v) { ofertaVersion = v; renderOfertaPreview(); }
   });
 })();
 
-// ── Contrato: se guarda solo al imprimir ──
+// ── Contrato: se guarda solo al imprimir, sin los controles de pantalla ──
 (function(){
   const orig = exportarDocumentoPDF;
-  exportarDocumentoPDF = async function() {
+  exportarDocumentoPDF = function() {
+    const cont = document.getElementById('documentoContenido');
+    const quitados = [];
     try {
+      if (cont) cont.querySelectorAll('.ctr-noprint').forEach(el => {
+        const ph = document.createComment('ctr'); el.parentNode.replaceChild(ph, el); quitados.push([ph, el]);
+      });
       const tipo = (document.getElementById('tipoDocumento') || {}).value;
-      if (tipo === 'contrato') {
-        contratoGuardado = { html: document.getElementById('documentoContenido').innerHTML, fecha: new Date().toISOString() };
+      if (tipo === 'contrato' && cont) {
+        contratoGuardado = { html: cont.innerHTML, fecha: new Date().toISOString() };
         if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
-        renderPanelNombresDoc();
       }
-    } catch(e) { console.warn('[contrato] no se pudo guardar al imprimir', e); }
-    return orig.apply(this, arguments);
+    } catch(e) { console.warn('[contrato] al imprimir', e); }
+    let r;
+    try { r = orig.apply(this, arguments); }   // lee el contenido en forma sincrónica
+    finally {
+      quitados.forEach(([ph, el]) => { try { ph.parentNode.replaceChild(el, ph); } catch(e) {} });
+      try { if ((document.getElementById('tipoDocumento') || {}).value === 'contrato') renderPanelNombresDoc(); } catch(e) {}
+    }
+    return r;
   };
 })();
 
-// ── Recuadro "Cambios del contrato" (Documentos → Contrato) ──
+// ── Cambios en la lista de trabajos del contrato ──
 function _refrescarTrasCambioContrato() {
   if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
   try { if (typeof recalcular === 'function') recalcular(); } catch(e) { console.warn(e); }
   try { if (typeof renderTablaAdicionales === 'function') renderTablaAdicionales(); } catch(e) {}
   try { refrescarCaracteristicasContrato(); } catch(e) {}
   try { if (contratoGuardado && document.getElementById('documentoContenido')) contratoGuardado.html = document.getElementById('documentoContenido').innerHTML; } catch(e) {}
-  renderPanelNombresDoc();
 }
 function setCantContrato(cod, val) {
   const v = Math.max(0, parseFloat(String(val).replace(',', '.')) || 0);
@@ -22236,75 +22284,6 @@ function quitarCambioContrato(id) {
   adicionales = adicionales.filter(a => !(a && a.origen === 'contrato' && a.id === id));
   _refrescarTrasCambioContrato();
 }
-function htmlCambiosContrato() {
-  const tip = document.getElementById('p-tipologia')?.value || 'basico';
-  const lista = rubrosSegunContrato(tip, { todos: true });
-  const ET = ['C1','C2','C3','R'];
-  const optEt = (v) => ET.map(e => `<option value="${e}" ${e === v ? 'selected' : ''}>${e}</option>`).join('');
-  let filas = '';
-  lista.filter(r => !r.manual).forEach(r => {
-    const quitado = r.contrato && r.cant <= 0;
-    filas += `<tr${r.contrato ? ' style="background:#FFF9C4"' : ''}>
-      <td>${_escDoc(nombreDocRubro(r.cod, r.desc))}${r.contrato === 'nuevo' ? ' <em style="color:#8D6E00">(agregado)</em>' : ''}${quitado ? ' <em style="color:#C00000">(quitado)</em>' : ''}</td>
-      <td style="color:#777">${_escDoc(r.unid)}</td>
-      <td style="text-align:right;color:#777">${fmtN(r.cantOrig || 0)}</td>
-      <td><input type="number" step="any" min="0" value="${Math.round(r.cant * 1000) / 1000}" style="width:80px;text-align:right" onchange="setCantContrato('${_escNom(r.cod)}', this.value)"></td>
-      <td>${r.cant > 0 ? `<button class="btn btn-outline btn-sm" title="Quitar este trabajo del contrato" onclick="setCantContrato('${_escNom(r.cod)}', 0)">✕</button>` : (r.cantOrig > 0 ? `<button class="btn btn-outline btn-sm" title="Volver a la cantidad del presupuesto" onclick="setCantContrato('${_escNom(r.cod)}', ${r.cantOrig})">↩</button>` : '')}</td>
-    </tr>`;
-  });
-  let nuevos = '';
-  cambiosContrato().filter(a => a.manual).forEach(a => {
-    nuevos += `<tr style="background:#FFF9C4">
-      <td colspan="5"><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-        <input type="text" placeholder="Nombre del trabajo" value="${_escNom(a.nombre || '')}" style="flex:1;min-width:180px" onchange="setCampoCambioContrato('${a.id}','nombre',this.value)">
-        <input type="number" step="any" min="0" value="${a.cant}" title="Cantidad" style="width:70px;text-align:right" onchange="setCampoCambioContrato('${a.id}','cant',this.value)">
-        <input type="text" value="${_escNom(a.unidad || 'gl')}" title="Unidad" style="width:50px" onchange="setCampoCambioContrato('${a.id}','unidad',this.value)">
-        <input type="number" step="any" min="0" value="${a.precio || ''}" placeholder="costo unit. ₲" title="Tu costo por unidad" style="width:110px;text-align:right" onchange="setCampoCambioContrato('${a.id}','precio',this.value)">
-        <select title="Va a" onchange="setCampoCambioContrato('${a.id}','clase',this.value)">
-          <option value="mo" ${a.clase === 'mo' ? 'selected' : ''}>Mano de obra</option>
-          <option value="mat" ${a.clase === 'mat' ? 'selected' : ''}>Material</option>
-          <option value="sub" ${a.clase === 'sub' ? 'selected' : ''}>Subcontrato</option>
-        </select>
-        <select title="Etapa" onchange="setCampoCambioContrato('${a.id}','etapa',this.value)">${optEt(a.etapa || 'C3')}</select>
-        <label title="Si lo marcás, se cobra aparte como adicional y sube el total"><input type="checkbox" ${a.tipo === 'cliente' ? 'checked' : ''} onchange="setCampoCambioContrato('${a.id}','cobra',this.checked)"> se cobra aparte</label>
-        <button class="btn btn-outline btn-sm" title="Quitar" onclick="quitarCambioContrato('${a.id}')">✕</button>
-      </div></td></tr>`;
-  });
-  const opBanco = banco.filter(r => r && r[1]).map(r => `<option value="${_escNom(r[1])}">${_escDoc(r[1] + ' — ' + r[2])}</option>`).join('');
-  let pf = 0, delta = 0;
-  try { pf = calcular().pf || 0; } catch(e) {}
-  cambiosContrato().forEach(a => {
-    if (a.tipo !== 'correccion') return;
-    const ai = adicInfo(a, tip); if (!ai.ok) return;
-    delta += (parseFloat(a.cant) || 0) * (ai.mat + ai.mo);
-  });
-  const resumen = hayCambiosContrato()
-    ? `Precio del contrato: <strong>₲ ${fmtN(Math.round(pf))}</strong>. Tu costo ${delta >= 0 ? 'sube' : 'baja'} <strong>₲ ${fmtN(Math.round(Math.abs(delta)))}</strong> con estos cambios. Todo lo amarillo sale así en Compras, Certificados, Check List, Especificaciones, Manual, Garantía, Cronograma y en el presupuesto impreso.`
-    : `Sin cambios: el contrato y todos los documentos salen igual que el presupuesto aprobado.`;
-  return `<div class="ctr-box ctr-noprint">
-    <div style="font-weight:700;font-size:13px;color:#4A6741">📝 Cambios del contrato</div>
-    <div style="margin-top:4px">${resumen}</div>
-    <details${hayCambiosContrato() ? ' open' : ''} style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">Ver y cambiar los trabajos del contrato</summary>
-    <table><thead><tr><th>Trabajo</th><th>Unid.</th><th style="text-align:right">Presupuesto</th><th>Contrato</th><th></th></tr></thead><tbody>${filas}${nuevos}</tbody></table>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">
-      <select id="ctr-banco-sel" style="max-width:340px"><option value="">— Agregar un trabajo del Banco —</option>${opBanco}</select>
-      <input id="ctr-banco-cant" type="number" step="any" min="0" value="1" style="width:70px;text-align:right" title="Cantidad">
-      <button class="btn btn-outline btn-sm" onclick="agregarDelBancoContrato()">➕ Agregar</button>
-      <button class="btn btn-outline btn-sm" onclick="agregarTrabajoNuevoContrato()">➕ Trabajo nuevo (fuera del Banco)</button>
-    </div></details></div>`;
-}
-(function(){
-  const orig = renderPanelNombresDoc;
-  renderPanelNombresDoc = function() {
-    const r = orig.apply(this, arguments);
-    try {
-      const tipo = (document.getElementById('tipoDocumento') || {}).value;
-      const p = document.getElementById('docRubrosPanel');
-      if (p && tipo === 'contrato') p.insertAdjacentHTML('beforeend', htmlCambiosContrato());
-    } catch(e) { console.warn('[contrato] recuadro', e); }
-    return r;
-  };
-})();
 </script>
 
 </body>
