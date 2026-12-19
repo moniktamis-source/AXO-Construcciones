@@ -781,6 +781,7 @@
           <input class="form-input yellow" type="number" id="idx-util" value="30" step="0.5" oninput="recalcular()">
         </div>
       </div>
+      <div id="idx-com-socios" style="display:none;margin-top:8px;padding:8px 12px;background:#F3E5F5;border-left:3px solid #6A1B9A;border-radius:0 6px 6px 0;font-size:12px;color:#4A148C"></div>
       <div class="grid-4" style="margin-top:8px">
         <div class="stat-box"><div class="stat-label">Costo Directo</div><div class="stat-value" id="res-cd">₲ 0</div></div>
         <div class="stat-box accent"><div class="stat-label">Precio de Venta</div><div class="stat-value accent" id="res-pv">₲ 0</div></div>
@@ -4541,7 +4542,7 @@ function axoEsModuloRegistro(clave){ return AXO_MODULOS_REGISTRO.indexOf(clave) 
 // sin la marca __axoPartido) se siguen entendiendo al bajar.
 // ═══════════════════════════════════════════════════════════════════════
 const AXO_SEP = '‖';   // separador que ningun nombre de obra va a tener
-const AXO_CAMPOS_SEG = ['adjudicaciones','proveedoresAdj','certRet','cobrosReales','movimientos','vencimientos','hitos','cortesAdmin'];
+const AXO_CAMPOS_SEG = ['adjudicaciones','proveedoresAdj','certRet','cobrosReales','movimientos','vencimientos','hitos','cortesAdmin','socios'];
 const AXO_CAMPOS_CRONO = ['cronograma','cronogramaAdic','cronogramaReal','cronogramaRealAdic','fechaInicioReal','cronoSemanas','calConfig','cuadrillaTamano','dependenciasRubro'];
 // 'ejecucion' (las compras) no entra en ningun grupo: se parte de a una fila por compra.
 
@@ -7491,6 +7492,30 @@ let fechaInicioReal = null; // fecha de inicio real de obra (independiente del p
 let proveedoresAdj = { mat:['','',''], mo:['','',''], sub:['','',''] }; // nombres por categoría
 let certRet = { modo:"pct", val:0 }; // retención global certificación
 let cobrosReales = {}; // et -> monto cobrado real
+// ── SOCIOS (dic2026) ─────────────────────────────────────────────
+// Reparto de la UTILIDAD de cada obra entre socios a comision. Si los % suman
+// mas de 100 (ej. 50/30/30 = 110), el excedente NO sale de la utilidad: se
+// guarda en un item propio del indice, "Comision socios", que se toma de
+// Gastos directos (y de Gastos indirectos si GD no alcanza). El precio no cambia.
+// Obras sin socios cargados (las viejas) quedan exactamente como estaban.
+const SOCIOS_DEFAULT = [ {nombre:'Monica', pct:50}, {nombre:'Daissy', pct:30}, {nombre:'Fernando', pct:30} ];
+let socios = [];
+function sociosSumaPct(lista){ return (lista||socios||[]).reduce((a,s)=>a+(parseFloat(s && s.pct)||0),0); }
+// Factor del excedente: 50/30/30 -> 0.10 (10% de la utilidad)
+function sociosFactorExtra(lista){ return Math.max(0, sociosSumaPct(lista)/100 - 1); }
+function sociosActivos(lista){ return (lista||socios||[]).length > 0; }
+// Reparte el excedente de una etapa: primero de GD, despues de GI.
+function comisionSociosEtapa(utilNeed, gdNeed, giNeed, lista){
+  const extra = utilNeed * sociosFactorExtra(lista);
+  const deGd = Math.min(extra, Math.max(0, gdNeed));
+  const deGi = Math.min(extra - deGd, Math.max(0, giNeed));
+  return { extra, deGd, deGi, falta: Math.max(0, extra - deGd - deGi) };
+}
+// Parte de un pago a un socio que sale de la bolsa Comision (1/11 con 110%).
+function sociosParteComision(monto, lista){
+  const s = sociosSumaPct(lista)/100;
+  return s > 1 ? monto * (s - 1) / s : 0;
+}
 let movimientos = []; // [{fecha,concepto,etapa,monto}] entradas/salidas libres
 
 // ════════════════════════════════════════════════════════
@@ -9169,6 +9194,7 @@ function recalcular() {
 
   // Update resumen costeo
   document.getElementById('indice-display').textContent = idxPct;
+  pintarComisionSociosCosteo();
   document.getElementById('res-cd').textContent  = fmt(cd);
   document.getElementById('res-pv').textContent  = fmt(pv);
   document.getElementById('res-pf').textContent  = fmt(pf);
@@ -14662,10 +14688,24 @@ function renderFlujo() {
   const baseSinAdic = pf - (cobroExtraTotal || 0);    // precio base sin adicionales (= total a cobrar base)
 
   // ── Descomposición POR ETAPA en 5 bolsas ──
-  const BOLSAS = ['Obra','GD','GI','IVA','Utilidad'];
-  const COL = { Obra:'#4A6741', GD:'#C05000', GI:'#E65100', IVA:'#757575', Utilidad:'#1565C0' };
-  const LBL = { Obra:'Costo Obra', GD:'Gastos Directos', GI:'Gastos Indirectos', IVA:'IVA (reserva)', Utilidad:'Utilidad' };
-  const cargado = { Obra:0, GD:0, GI:0, IVA:0, Utilidad:0 };   // lo que entra a cada bolsa desde el cobro real
+  const _socOn = sociosActivos() && sociosFactorExtra() > 0;
+  const BOLSAS = _socOn ? ['Obra','GD','GI','IVA','Com','Utilidad'] : ['Obra','GD','GI','IVA','Utilidad'];
+  const COL = { Obra:'#4A6741', GD:'#C05000', GI:'#E65100', IVA:'#757575', Com:'#6A1B9A', Utilidad:'#1565C0' };
+  const LBL = { Obra:'Costo Obra', GD:'Gastos Directos', GI:'Gastos Indirectos', IVA:'IVA (reserva)', Com:'Comisión socios', Utilidad:'Utilidad' };
+  const cargado = { Obra:0, GD:0, GI:0, IVA:0, Com:0, Utilidad:0 };
+  // Utilidad de TODA la obra (precio - costo - GD - GI - IVA). Es la base del reparto
+  // entre socios; se calcula sobre el contrato y no etapa por etapa.
+  let _uTot = 0, _gdTot = 0, _giTot = 0;
+  ET.forEach(et => {
+    const _prev = baseSinAdic * (plan[et] || 0) / 100 + ((cobroExtraAdicionalesByEtapa && cobroExtraAdicionalesByEtapa[et]) || 0);
+    const _cE = cdByEtapa[et] || 0;
+    _uTot += _prev - _cE * (1 + (gd + gi + iva) / 100);
+    _gdTot += _cE * gd / 100; _giTot += _cE * gi / 100;
+  });
+  _uTot = Math.max(0, _uTot);
+  const comTot = _socOn ? comisionSociosEtapa(_uTot, _gdTot, _giTot) : { extra:0, deGd:0, deGi:0, falta:0 };
+  const _rGd = _gdTot > 0 ? comTot.deGd / _gdTot : 0;   // parte de GD de cada etapa que pasa a Comision
+  const _rGi = _giTot > 0 ? comTot.deGi / _giTot : 0;   // lo que entra a cada bolsa desde el cobro real
   const porEtapa = {};                                          // et -> {buckets..., previsto, cobrado, costoEtapa, margenEtapa}
 
   // ── REPARTO POR BOLSA (REVISIÓN sep2026) ────────────────────────
@@ -14702,6 +14742,12 @@ function renderFlujo() {
       IVA:  costoEtapa * iva / 100,
     };
     need.Utilidad = Math.max(0, previsto - need.Obra - need.GD - need.GI - need.IVA);
+    // Comision socios: el excedente sobre el 100% se toma de GD (y GI). La Utilidad no cambia.
+    need.Com = 0;
+    if (_socOn) {
+      const aGd = need.GD * _rGd, aGi = need.GI * _rGi;
+      need.GD -= aGd; need.GI -= aGi; need.Com = aGd + aGi;
+    }
 
     porEtapa[et] = { previsto, cobrado, costoEtapa, margenEtapa, need };
 
@@ -14718,7 +14764,7 @@ function renderFlujo() {
   });
 
   // % de cada bolsa sobre el TOTAL del contrato (solo para el encabezado).
-  const _needTot = { Obra:0, GD:0, GI:0, IVA:0, Utilidad:0 };
+  const _needTot = { Obra:0, GD:0, GI:0, IVA:0, Com:0, Utilidad:0 };
   let _prevTot = 0;
   ET.forEach(et => { _prevTot += porEtapa[et].previsto; BOLSAS.forEach(b => { _needTot[b] += porEtapa[et].need[b]; }); });
   const SHARE = {};
@@ -14727,12 +14773,16 @@ function renderFlujo() {
 
   // ── Movimientos manuales agregados por bolsa (CD/CO viejos => Obra) ──
   const normRec = r => (r === 'CD' || r === 'CO') ? 'Obra' : r;
-  const manIn  = { Obra:0, GD:0, GI:0, IVA:0, Utilidad:0 };
-  const manOut = { Obra:0, GD:0, GI:0, IVA:0, Utilidad:0 };
+  const manIn  = { Obra:0, GD:0, GI:0, IVA:0, Com:0, Utilidad:0 };
+  const manOut = { Obra:0, GD:0, GI:0, IVA:0, Com:0, Utilidad:0 };
+  // Un pago de Utilidad a un socio sale en parte de la bolsa Comision (1/11 con 110%).
+  const _parteCom = m => (_socOn && normRec(m.recurso) === 'Utilidad' && m.socio) ? sociosParteComision(m.monto || 0) : 0;
   (movimientos||[]).forEach(m => {
     const r = normRec(m.recurso);
     if (manIn[r] === undefined) return;
-    if (m.monto >= 0) manIn[r] += m.monto; else manOut[r] += -m.monto;
+    const pc = _parteCom(m);
+    if (m.monto >= 0) { manIn[r] += m.monto - pc; manIn.Com += pc; }
+    else { manOut[r] += -(m.monto - pc); manOut.Com += -pc; }
   });
 
   // egresosPorEtapa() ya trae los adelantos sin amortizar: no se suman otra vez
@@ -14762,12 +14812,14 @@ function renderFlujo() {
   // de C2. Las salidas de Obra salen solas de Compras; las demás, de los
   // movimientos manuales, imputadas a la etapa que se les cargó.
   const salidaEt = {};
-  ET.forEach(et => { salidaEt[et] = { Obra: eg[et] || 0, GD:0, GI:0, IVA:0, Utilidad:0 }; });
+  ET.forEach(et => { salidaEt[et] = { Obra: eg[et] || 0, GD:0, GI:0, IVA:0, Com:0, Utilidad:0 }; });
   (movimientos || []).forEach(m => {
     const r = normRec(m.recurso);
     const et = m.etapa || 'C1';
     if (!salidaEt[et] || salidaEt[et][r] === undefined) return;
-    salidaEt[et][r] += -(m.monto || 0);   // salida suma, entrada manual resta
+    const pc = _parteCom(m);
+    salidaEt[et][r] += -((m.monto || 0) - pc);   // salida suma, entrada manual resta
+    salidaEt[et].Com += -pc;
   });
 
   let filasB = '';
@@ -14823,7 +14875,7 @@ function renderFlujo() {
       <td><input type="text" value="${m.concepto||''}" placeholder="Concepto" style="width:160px;border:1px solid #ddd;border-radius:3px;font-size:11px;padding:2px 5px" onchange="setMov(${i},'concepto',this.value)"></td>
       <td class="center"><select style="border:1px solid #ddd;border-radius:3px;font-size:11px;padding:2px" onchange="setMov(${i},'etapa',this.value)">${ET.map(e=>`<option value="${e}" ${m.etapa===e?'selected':''}>${e}</option>`).join('')}</select></td>
       <td class="center"><select style="border:1px solid #ddd;border-radius:3px;font-size:11px;padding:2px" onchange="setMov(${i},'signo',this.value)"><option value="1" ${m.monto>=0?'selected':''}>Entrada +</option><option value="-1" ${m.monto<0?'selected':''}>Salida −</option></select></td>
-      <td class="center"><select style="border:1px solid #ddd;border-radius:3px;font-size:11px;padding:2px" onchange="setMov(${i},'recurso',this.value)">${(['GD','GI','IVA','Utilidad','—'].concat(rsel==='Obra'?['Obra']:[])).map(r=>`<option value="${r}" ${rsel===r?'selected':''}>${r}${r==='Obra'?' (histórico)':''}</option>`).join('')}</select></td>
+      <td class="center"><select style="border:1px solid #ddd;border-radius:3px;font-size:11px;padding:2px" onchange="setMov(${i},'recurso',this.value)">${(['GD','GI','IVA','Utilidad','—'].concat(rsel==='Obra'?['Obra']:[])).map(r=>`<option value="${r}" ${rsel===r?'selected':''}>${r}${r==='Obra'?' (histórico)':''}</option>`).join('')}</select>${(rsel==='Utilidad' && sociosActivos()) ? `<br><select title="Socio que recibe este pago" style="margin-top:2px;border:1px solid ${m.socio?'#6A1B9A':'#E65100'};border-radius:3px;font-size:11px;padding:2px;color:#6A1B9A" onchange="setMov(${i},'socio',this.value)"><option value="" ${!m.socio?'selected':''}>— socio —</option>${socios.map(s=>`<option value="${escSocio(s.nombre)}" ${m.socio===s.nombre?'selected':''}>${escSocio(s.nombre)}</option>`).join('')}</select>` : ''}</td>
       <td class="num"><input type="number" value="${Math.abs(m.monto)||''}" placeholder="0" style="width:100px;border:1px solid #ddd;border-radius:3px;font-size:11px;padding:2px 5px;text-align:right" onchange="setMov(${i},'monto',this.value)"></td>
       <td class="center"><button onclick="delMov(${i})" style="border:none;background:#fee;color:#C00;border-radius:3px;cursor:pointer;padding:2px 7px">✕</button></td>
     </tr>`;
@@ -14838,7 +14890,7 @@ function renderFlujo() {
     if (normRec(m.recurso) !== 'Utilidad') return;
     const e = m.etapa || 'C1';
     if (utilOutEt[e] === undefined) return;
-    utilOutEt[e] += (m.monto < 0) ? -m.monto : -m.monto;   // entrada a Utilidad = retiro negativo
+    utilOutEt[e] += -((m.monto || 0) - _parteCom(m));   // entrada a Utilidad = retiro negativo; la parte de Comision va a su bolsa
   });
   const utilOutTot = ET.reduce((a,e)=>a+utilOutEt[e],0);
   let filasUtil = '';
@@ -14860,9 +14912,9 @@ function renderFlujo() {
   });
 
   // Resumen
-  const utilDisp = cargado.Utilidad + manIn.Utilidad - manOut.Utilidad;
-  const cajaDisp = tCob + (manIn.Obra+manIn.GD+manIn.GI+manIn.IVA+manIn.Utilidad)
-                       - (manOut.Obra+manOut.GD+manOut.GI+manOut.IVA+manOut.Utilidad)
+  const utilDisp = cargado.Utilidad + manIn.Utilidad - manOut.Utilidad + (_socOn ? (cargado.Com + manIn.Com - manOut.Com) : 0);
+  const cajaDisp = tCob + (manIn.Obra+manIn.GD+manIn.GI+manIn.IVA+manIn.Com+manIn.Utilidad)
+                       - (manOut.Obra+manOut.GD+manOut.GI+manOut.IVA+manOut.Com+manOut.Utilidad)
                        - egProveedores;
 
   container.innerHTML = `
@@ -14896,6 +14948,7 @@ function renderFlujo() {
       <strong>Ingreso</strong> = la parte del cobro que le toca a esa bolsa. <strong>Salidas</strong> = lo que ya se gastó de ella. <strong>Saldo</strong> = lo que queda.<br>
       · <strong style="color:#4A6741">Costo Obra</strong>: sale solo, con lo que registrás en Compras — materiales, mano de obra, subcontratos, ítems fuera de catálogo y adelantos (₲ ${fmtN(Math.round(egProveedores))}). No hace falta cargarlo a mano. Un ítem fuera de catálogo cuenta por su monto declarado; si además le registrás la compra, manda la compra.<br>
       · <strong style="color:#C05000">GD · GI · IVA · Utilidad</strong>: se descargan con los movimientos manuales de abajo (combustible, fletes, oficina, el IVA que pagás a Hacienda, los retiros de ganancia).<br>
+      ${_socOn ? `· <strong style="color:#6A1B9A">Comisión socios</strong>: es lo que falta para que el reparto entre socios cierre al ${fmtN(sociosSumaPct())}% de la utilidad. Sale de Gastos directos${comTot.deGi>0.5?' y Gastos indirectos':''}. Cada pago de Utilidad a un socio descarga solo su parte de acá.<br>` : ''}
       · Una bolsa <strong style="color:#C00000">en rojo</strong> significa que gastaste de ahí más de lo que la obra te aportó hasta hoy.
     </div>
   </div></div>
@@ -14918,6 +14971,8 @@ function renderFlujo() {
     </div>
   </div></div>
 
+  ${htmlRepartoSocios(_uTot, comTot)}
+
   <div class="card"><div class="card-header" style="background:#555">➕ Movimientos manuales — gastos que NO son de obra (GD · GI · IVA · Utilidad)
     <button class="btn btn-sm" style="background:rgba(255,255,255,0.2);color:#fff" onclick="addMov()">+ Agregar</button></div>
   <div class="card-body" style="padding:0;overflow-x:auto">
@@ -14932,6 +14987,92 @@ function renderFlujo() {
     <div><span style="font-size:11px;color:#666">Utilidad disponible (repartir):</span> <strong style="color:#1565C0">₲ ${fmtN(Math.round(utilDisp))}</strong></div>
     <div style="margin-left:auto"><span style="font-size:11px;color:#666">CAJA DISPONIBLE:</span> <strong style="color:${cajaDisp>=0?'#2E7D32':'#C00000'};font-size:16px">₲ ${fmtN(Math.round(cajaDisp))}</strong></div>
   </div></div>`;
+}
+
+function escSocio(t){ return String(t==null?'':t).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+
+// Tarjeta del Flujo: reparto de la utilidad entre socios (dic2026)
+function htmlRepartoSocios(utilObra, comTot) {
+  const head = `<div class="card"><div class="card-header" style="background:#6A1B9A">🤝 Reparto de utilidad entre socios</div><div class="card-body">`;
+  if (!sociosActivos()) {
+    return head + `<div style="font-size:12px;color:#666">Esta obra no tiene reparto entre socios cargado.
+      <button class="btn btn-sm" style="margin-left:8px;background:#6A1B9A;color:#fff" onclick="activarSociosDefault()">Usar Monica 50% · Daissy 30% · Fernando 30%</button></div></div></div>`;
+  }
+  const suma = sociosSumaPct();
+  const f = sociosFactorExtra();
+  const pagos = {}; let sinSocio = 0;
+  (movimientos||[]).forEach(m => {
+    const r = (m.recurso === 'CD' || m.recurso === 'CO') ? 'Obra' : m.recurso;
+    if (r !== 'Utilidad') return;
+    const v = -(m.monto || 0);
+    if (m.socio) pagos[m.socio] = (pagos[m.socio] || 0) + v; else sinSocio += v;
+  });
+  let filas = '', tCorr = 0, tPag = 0;
+  socios.forEach((s, i) => {
+    const pct = parseFloat(s.pct) || 0;
+    const corr = utilObra * pct / 100;
+    const pag = pagos[s.nombre] || 0;
+    tCorr += corr; tPag += pag;
+    filas += `<tr style="border-bottom:1px solid #f0f0f0">
+      <td style="padding:4px 8px"><input type="text" value="${escSocio(s.nombre)}" style="width:110px;border:1px solid #ddd;border-radius:3px;font-size:12px;padding:2px 5px" onchange="setSocio(${i},'nombre',this.value)"></td>
+      <td class="center"><input type="number" step="any" value="${pct}" style="width:60px;border:1px solid #ddd;border-radius:3px;font-size:12px;padding:2px 5px;text-align:right" onchange="setSocio(${i},'pct',this.value)"> %</td>
+      <td class="num" style="font-weight:600">${fmtN(Math.round(corr))}</td>
+      <td class="num" style="color:#C05000">${pag?fmtN(Math.round(pag)):'—'}</td>
+      <td class="num" style="font-weight:700;color:${(corr-pag)>=0?'#2E7D32':'#C00000'}">${fmtN(Math.round(corr-pag))}</td>
+      <td class="center"><button onclick="delSocio(${i})" style="border:none;background:#fee;color:#C00;border-radius:3px;cursor:pointer;padding:2px 7px">✕</button></td>
+    </tr>`;
+  });
+  const aviso = comTot.falta > 0.5
+    ? `<div class="alert alert-warn" style="margin-top:8px">Gastos directos e indirectos no alcanzan para cubrir la comisión: faltan ₲ ${fmtN(Math.round(comTot.falta))}. Ese monto no está cubierto en el índice de esta obra.</div>` : '';
+  const avisoSin = sinSocio > 0.5
+    ? `<div class="alert alert-warn" style="margin-top:8px">Hay ₲ ${fmtN(Math.round(sinSocio))} en salidas de Utilidad sin socio asignado. Elegí el socio en cada movimiento de abajo para que cuente acá.</div>` : '';
+  return head + `
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+      <div class="stat-box blue" style="flex:1;min-width:170px"><div class="stat-label">Utilidad de la obra (presupuesto)</div><div class="stat-value" style="color:var(--blue)">₲ ${fmtN(Math.round(utilObra))}</div></div>
+      <div class="stat-box" style="flex:1;min-width:170px"><div class="stat-label">Comisión socios (${(f*100).toFixed(0)}% de la utilidad)</div><div class="stat-value" style="color:#6A1B9A">₲ ${fmtN(Math.round(comTot.extra))}</div>
+        <div style="font-size:10.5px;color:#666">sale de Gastos directos${comTot.deGi>0.5?` (₲ ${fmtN(Math.round(comTot.deGd))}) y de Gastos indirectos (₲ ${fmtN(Math.round(comTot.deGi))})`:''}</div></div>
+      <div class="stat-box" style="flex:1;min-width:170px"><div class="stat-label">Total a repartir (${fmtN(suma)}%)</div><div class="stat-value verde">₲ ${fmtN(Math.round(tCorr))}</div></div>
+    </div>
+    <div style="overflow-x:auto"><table class="tbl"><thead><tr><th>Socio</th><th class="center">%</th><th class="num">Le corresponde</th><th class="num">Cobrado</th><th class="num">Falta</th><th></th></tr></thead>
+    <tbody>${filas}
+      <tr style="background:#F3E5F5;font-weight:700;border-top:2px solid #6A1B9A"><td style="padding:8px 10px">TOTAL</td><td class="center">${fmtN(suma)} %</td><td class="num">${fmtN(Math.round(tCorr))}</td><td class="num">${fmtN(Math.round(tPag))}</td><td class="num">${fmtN(Math.round(tCorr-tPag))}</td><td></td></tr>
+    </tbody></table></div>
+    <div style="margin-top:6px"><button class="btn btn-sm" style="background:#6A1B9A;color:#fff" onclick="addSocio()">+ Agregar socio</button></div>
+    ${aviso}${avisoSin}
+    <div style="padding:8px 10px;margin-top:8px;background:#FFF8F0;font-size:11px;color:#666;border-radius:4px">
+      <strong>Le corresponde</strong> = su % de la utilidad de toda la obra (precio − costo − GD − GI − IVA).
+      <strong>Cobrado</strong> = los movimientos de Utilidad con su nombre. <strong>Falta</strong> = lo que le queda por cobrar en esta obra. La parte que pasa del 100% sale de la Comisión socios, no de la utilidad.
+    </div>
+  </div></div>`;
+}
+function activarSociosDefault(){ socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT)); renderFlujo(); autosaveSeguimiento(); }
+function addSocio(){ if(!socios) socios=[]; socios.push({nombre:'Socio '+(socios.length+1), pct:0}); renderFlujo(); autosaveSeguimiento(); }
+function delSocio(i){ if(!confirm('¿Quitar a '+(socios[i]&&socios[i].nombre)+' del reparto de esta obra?')) return; socios.splice(i,1); renderFlujo(); autosaveSeguimiento(); }
+function setSocio(i,campo,val){
+  if(!socios[i]) return;
+  if(campo==='pct') socios[i].pct = parseFloat(val)||0;
+  else {
+    const viejo = socios[i].nombre, nuevo = String(val||'').trim();
+    if (!nuevo) return;
+    socios[i].nombre = nuevo;
+    (movimientos||[]).forEach(m => { if (m.socio === viejo) m.socio = nuevo; });   // los pagos siguen al socio
+  }
+  renderFlujo(); autosaveSeguimiento();
+}
+
+// Costeo: muestra el item "Comision socios" debajo del indice (dic2026)
+function pintarComisionSociosCosteo(){
+  const el = document.getElementById('idx-com-socios'); if (!el) return;
+  if (!sociosActivos() || sociosFactorExtra() <= 0) { el.style.display = 'none'; return; }
+  const c = calcular();
+  const base = (c.pf || 0) - (c.cobroExtraTotal || 0);
+  const util = Math.max(0, base - c.cd * (1 + (c.gd + c.gi + c.iva) / 100));
+  const cs = comisionSociosEtapa(util, c.cd * c.gd / 100, c.cd * c.gi / 100);
+  const pctCd = v => c.cd > 0 ? (v / c.cd * 100).toFixed(2) + '%' : '—';
+  el.style.display = '';
+  el.innerHTML = `<strong>Comisión socios:</strong> ₲ ${fmtN(Math.round(cs.extra))} (${pctCd(cs.extra)} del costo) para que ${socios.map(s=>escSocio(s.nombre)+' '+fmtN(parseFloat(s.pct)||0)+'%').join(' · ')} cierre al ${fmtN(sociosSumaPct())}% de la utilidad (₲ ${fmtN(Math.round(util))}).
+    Sale de Gastos directos: quedan ${pctCd(c.cd*c.gd/100 - cs.deGd)}${cs.deGi>0.5?` · y de Gastos indirectos: quedan ${pctCd(c.cd*c.gi/100 - cs.deGi)}`:''}. El precio no cambia.
+    ${cs.falta>0.5?`<br><span style="color:#C00000;font-weight:700">Faltan ₲ ${fmtN(Math.round(cs.falta))}: Gastos directos e indirectos no alcanzan.</span>`:''}`;
 }
 
 // Movimientos manuales
@@ -15214,10 +15355,27 @@ function renderDashGlobal() {
   // FINALIZADAS; las que estan en curso van al compromiso pendiente.
   let nFin=0, gPvFin=0, gCostoRealFin=0, gCdCurso=0, gCostoRealCurso=0;
 
+  const repSoc = {}; let nObrasSoc = 0;   // reparto a socios de todas las obras (dic2026)
   nombres.forEach(n=>{
     const p = guardados[n] || {};
     const est = p.estadoProyecto || 'no_aprobado';
     cont[est] = (cont[est]||0)+1;
+    if ((est === 'aprobado' || est === 'finalizado') && Array.isArray(p.socios) && p.socios.length) {
+      const ix = (p.snapshotAprobado && p.snapshotAprobado.idx) || _idxDeProyecto(p);
+      const pvS = p.pfGuardado || (p.snapshotAprobado && p.snapshotAprobado.pv) || 0;
+      const cdS = (p.snapshotAprobado && p.snapshotAprobado.cd) || p.cdGuardado || 0;
+      const uS = Math.max(0, pvS - cdS * (1 + (ix.gd + ix.gi + ix.iva) / 100));
+      nObrasSoc++;
+      p.socios.forEach(s => {
+        const k = s.nombre; if (!repSoc[k]) repSoc[k] = { corr:0, pag:0 };
+        repSoc[k].corr += uS * (parseFloat(s.pct)||0) / 100;
+      });
+      (p.movimientos||[]).forEach(m => {
+        if (m.recurso !== 'Utilidad' || !m.socio) return;
+        if (!repSoc[m.socio]) repSoc[m.socio] = { corr:0, pag:0 };
+        repSoc[m.socio].pag += -(m.monto || 0);
+      });
+    }
     // pv y cd tienen que salir de la MISMA base. Antes el pv se tomaba de
     // todos los proyectos y el cd solo de los aprobados (por el snapshot):
     // el margen global quedaba inflado con la venta de presupuestos que
@@ -15279,6 +15437,19 @@ function renderDashGlobal() {
     <strong>Compromiso pendiente</strong> es el costo de obra que las obras en curso todavía tienen que pagar.
   </div>`;
 
+  const sociosNom = Object.keys(repSoc);
+  let socCard = '';
+  if (sociosNom.length) {
+    let fs = '', a=0, b=0;
+    sociosNom.forEach(k => { const r = repSoc[k]; a += r.corr; b += r.pag;
+      fs += `<tr><td style="padding:6px 10px;font-weight:600">${escSocio(k)}</td><td class="num">${fmtN(Math.round(r.corr))}</td><td class="num" style="color:#C05000">${fmtN(Math.round(r.pag))}</td><td class="num" style="font-weight:700">${fmtN(Math.round(r.corr - r.pag))}</td></tr>`; });
+    socCard = `<div class="card"><div class="card-header" style="background:#6A1B9A">🤝 Reparto a socios — ${nObrasSoc} obra(s) con reparto</div><div class="card-body" style="padding:0;overflow-x:auto">
+      <table class="tbl"><thead><tr><th>Socio</th><th class="num">Le corresponde ₲</th><th class="num">Cobrado ₲</th><th class="num">Falta ₲</th></tr></thead><tbody>${fs}
+      <tr style="background:#F3E5F5;font-weight:700;border-top:2px solid #6A1B9A"><td style="padding:8px 10px">TOTAL</td><td class="num">${fmtN(Math.round(a))}</td><td class="num">${fmtN(Math.round(b))}</td><td class="num">${fmtN(Math.round(a-b))}</td></tr></tbody></table>
+      <div style="padding:8px 14px;background:#FFF8F0;font-size:11px;color:#666;border-top:1px solid #eee">Solo obras aprobadas o finalizadas que tienen socios cargados. Le corresponde = su % de la utilidad del presupuesto de cada obra; Cobrado = movimientos de Utilidad con su nombre.</div>
+    </div></div>`;
+  }
+
   // ── Resumen Gabinete (solo lo cobrado) ──
   let gab = {}; try{ gab = JSON.parse(localStorage.getItem('axo_gabinete')||'{}'); }catch(e){ gab={}; }
   const gabIds = Object.keys(gab);
@@ -15330,6 +15501,7 @@ function renderDashGlobal() {
   </div></div>`;
 
   container.innerHTML = `<div class="card"><div class="card-body">${tarjetas}</div></div>
+  ${socCard}
   ${axoCard}
   <div class="card"><div class="card-header dark">🏗️ Proyectos de obra</div><div class="card-body" style="padding:0;overflow-x:auto">
     <table class="tbl"><thead><tr><th>Proyecto</th><th class="num">Venta ₲</th><th class="num">Costo ₲</th><th class="num">Margen ₲</th><th class="num center">Rentab. prev.</th><th class="num center">Rentab. real</th><th class="num">Cobrado ₲</th><th class="num">Por cobrar ₲</th></tr></thead><tbody>${filas}</tbody></table>
@@ -19811,6 +19983,7 @@ function serializarProyectoActual() {
     certRet: JSON.parse(JSON.stringify(certRet)),
     cobrosReales: JSON.parse(JSON.stringify(cobrosReales)),
     movimientos: JSON.parse(JSON.stringify(movimientos)),
+    socios: JSON.parse(JSON.stringify(socios || [])),
     itemsManuales: JSON.parse(JSON.stringify(itemsManuales)),
     adelantos: JSON.parse(JSON.stringify(adelantos)),
     cronoSemanas: cronoSemanas,
@@ -19865,6 +20038,7 @@ function aplicarProyectoSerializado(data) {
   certRet = data.certRet ? JSON.parse(JSON.stringify(data.certRet)) : { modo:"pct", val:0 };
   cobrosReales = data.cobrosReales ? JSON.parse(JSON.stringify(data.cobrosReales)) : {};
   movimientos = data.movimientos ? JSON.parse(JSON.stringify(data.movimientos)) : [];
+  socios = Array.isArray(data.socios) ? JSON.parse(JSON.stringify(data.socios)) : [];
   itemsManuales = data.itemsManuales ? JSON.parse(JSON.stringify(data.itemsManuales)) : [];
   adelantos = data.adelantos ? JSON.parse(JSON.stringify(data.adelantos)) : [];
   cronoSemanas = data.cronoSemanas || 13;
@@ -20170,7 +20344,7 @@ function nuevoProyectoVacio() {
   cronograma = {}; cronogramaAdic = {}; cronogramaRealAdic = {}; cronogramaReal = {}; fechaInicioReal = null; adjudicaciones = {}; proveedoresAdj = { mat:['','',''], mo:['','',''], sub:['','',''] }; ejecucion = {}; certRet = { modo:'pct', val:0 }; cobrosReales = {}; movimientos = []; cronoSemanas = 13; cuadrillaTamano = 3; dependenciasRubro = {}; cronogramaSeleccion.clear();
   proyectoActualNombre = null;
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
-  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = [];
+  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
   vencimientos = { actaEntrega:'', subcontratos:{} };
   hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
   ['p-cliente','p-proyecto','p-ubicacion','p-contacto'].forEach(id => { const el = document.getElementById(id); if (el) el.value=''; });
@@ -20373,7 +20547,7 @@ function confirmarImportExcel() {
   cronograma = {}; cronogramaAdic = {}; cronogramaRealAdic = {}; cronogramaReal = {}; fechaInicioReal = null; adjudicaciones = {}; proveedoresAdj = { mat:['','',''], mo:['','',''], sub:['','',''] }; ejecucion = {}; certRet = { modo:'pct', val:0 }; cobrosReales = {}; movimientos = []; cronoSemanas = 13; cuadrillaTamano = 3; dependenciasRubro = {}; cronogramaSeleccion.clear();
   proyectoActualNombre = null;
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
-  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = [];
+  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
   vencimientos = { actaEntrega:'', subcontratos:{} };
   hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
 
@@ -20610,7 +20784,7 @@ function crearProyectoDesdePlantilla(nombre) {
   cronograma = {}; cronogramaAdic = {}; cronogramaRealAdic = {}; cronogramaReal = {}; fechaInicioReal = null; adjudicaciones = {}; proveedoresAdj = { mat:['','',''], mo:['','',''], sub:['','',''] }; ejecucion = {}; certRet = { modo:'pct', val:0 }; cobrosReales = {}; movimientos = []; cronoSemanas = 13; cuadrillaTamano = 3; dependenciasRubro = {}; cronogramaSeleccion.clear();
   proyectoActualNombre = null;
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
-  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = [];
+  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
   vencimientos = { actaEntrega:'', subcontratos:{} };
   hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
 
