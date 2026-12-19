@@ -8640,8 +8640,9 @@ function renderCortesAdmin() {
     let totalSugerido = 0;
     html += corte.items.map(it => {
       const row = getBancoRow(it.cod);
-      const desc = row ? row[2] : it.cod;
-      const costoMO = costoManoObraRubro(it.cod);
+      const _rc = (String(it.cod).indexOf('ctr#') === 0 && typeof rubrosSegunContrato === 'function') ? rubrosSegunContrato().find(x => x.cod === it.cod) : null;
+      const desc = _rc ? _rc.desc : (row ? row[2] : it.cod);
+      const costoMO = _rc ? (_rc.costo || 0) : costoManoObraRubro(it.cod);
       const monto = Math.round(costoMO * (it.pct / 100));
       totalSugerido += monto;
       const ff = fechaFinPlanRubro(it.cod);
@@ -11723,7 +11724,7 @@ function renderGanttReal() {
     const inicioDia = Math.max(1, cronogramaReal[cod].inicioDia);
     const duracionDias = Math.max(1, cronogramaReal[cod].duracionDias);
 
-    const et = etapaRubro[cod] || ETAPA_AUTO[cod] || 'C3';
+    const et = (r.contrato && r.et) || etapaRubro[cod] || ETAPA_AUTO[cod] || 'C3';
     rubrosPorEtapa[et] = rubrosPorEtapa[et] || [];
     rubrosPorEtapa[et].push({ cat, cod, desc, montoMostrar, inicioDia, duracionDias });
   });
@@ -11952,7 +11953,7 @@ function calcularNecesidades() {
         row.cant = nueva;
         row.costo = Math.max(0, (row.costo || 0) - qReal * (row.precio || 0));
         row.restaCorreccion = (row.restaCorreccion || 0) + qReal;
-        if (!/🔧 −/.test(row.nombre || '')) row.nombre = (row.nombre || '') + ' (🔧 − corrección)';
+        if (!/(🔧|📝) −/.test(row.nombre || '')) row.nombre = (row.nombre || '') + (ad.origen === 'contrato' ? ' (📝 − contrato)' : ' (🔧 − corrección)');
       };
       if (IS_SUB.has(ad.cod)) {
         const sr = bk.sub.find(x => x && x.cod === ad.cod);
@@ -11960,7 +11961,7 @@ function calcularNecesidades() {
           const nueva = Math.max(0, (sr.cant || 0) - quitar);
           const frac = (sr.cant > 0) ? (nueva / sr.cant) : 0;
           sr.costo = (sr.costo || 0) * frac; sr.cant = nueva;
-          sr.desc = (sr.desc || '') + ' (🔧 − corrección)';
+          sr.desc = (sr.desc || '') + (ad.origen === 'contrato' ? ' (📝 − contrato)' : ' (🔧 − corrección)');
         }
         return;
       }
@@ -11975,8 +11976,9 @@ function calcularNecesidades() {
     }
     if (cant <= 0) return;
     const esCorr = ad.tipo === 'correccion';
-    const ico = esCorr ? '🔧 ' : '➕ ';
-    const sfx = esCorr ? ' (corrección)' : ' (adic.)';
+    const esCtr = ad.origen === 'contrato';   // 19/12/2026 — cambio del contrato
+    const ico = esCtr ? '📝 ' : (esCorr ? '🔧 ' : '➕ ');
+    const sfx = esCtr ? ' (contrato)' : (esCorr ? ' (corrección)' : ' (adic.)');
     const et = ad.etapa || etapaRubro[ad.cod] || ETAPA_AUTO[ad.cod] || 'C3';
     const bucket = etapas[et] || etapas.C3;
     const sufijo = '#adic:'+ad.id; // clave única por adicional/corrección
@@ -11986,6 +11988,17 @@ function calcularNecesidades() {
     // en el Flujo igual que cualquier otro — mismo motor de lotes.
     if (ad.manual) {
       const precioM = parseFloat(ad.precio) || 0;
+      // 19/12/2026 — un trabajo nuevo puede ser mano de obra o subcontrato: así se certifica.
+      if (ad.clase === 'mo') {
+        bucket.mo['adicm#'+ad.id] = { nombre: ico + (ad.nombre || '(trabajo sin nombre)') + sfx, unidad: ad.unidad || 'gl',
+          cant, precio: precioM, costo: cant * precioM, adic: true, correccion: esCorr, manual: true };
+        return;
+      }
+      if (ad.clase === 'sub') {
+        bucket.sub.push({ cod: 'adicm#'+ad.id, desc: ico + (ad.nombre || '(trabajo sin nombre)') + sfx, cant, costo: cant * precioM,
+          adic: true, correccion: esCorr });
+        return;
+      }
       bucket.mat['adicm#'+ad.id] = {
         nombre: ico + (ad.nombre || '(adicional sin nombre)') + sfx,
         unidad: ad.unidad || 'gl',
@@ -21877,5 +21890,422 @@ async function marcarDocumentoDescargado(tipo) {
   };
 })();
 </script>
+<script>
+// ════════════════════════════════════════════════════════
+// CAMBIOS DEL CONTRATO  (19/12/2026)
+// ────────────────────────────────────────────────────────
+// Lo que se cambia en el contrato (trabajos agregados, quitados o con otra
+// cantidad) queda guardado en la obra como ajustes con origen:'contrato'
+// (tipo 'correccion' = mismo precio, mueve el costo; tipo 'cliente' = se
+// cobra aparte). Si la obra tiene cambios del contrato, TODOS los documentos
+// salen con esa lista: Contrato, Oferta / cómputo (con opción de imprimir la
+// original), Certificación al cliente, Compras y Certificación a contratistas,
+// Check List, Especificaciones, Manual, Garantía, Cronograma real, cortes y %
+// de avance. Sin cambios del contrato, todo sale exactamente como antes.
+// En pantalla los cambios se ven en amarillo; al imprimir no.
+// ════════════════════════════════════════════════════════
+(function(){
+  try {
+    const st = document.createElement('style');
+    st.textContent = '.ctr-cambio{background:#FFF176;border-radius:3px;padding:0 2px}'
+      + '.ctr-box{border:1px solid #E0C200;background:#FFFDE7;border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:12px}'
+      + '.ctr-box table{width:100%;border-collapse:collapse;margin-top:8px}'
+      + '.ctr-box th{background:#4A6741;color:#fff;font-size:11px;padding:5px 6px;text-align:left}'
+      + '.ctr-box td{border-bottom:1px solid #eee;padding:4px 6px;vertical-align:middle}'
+      + '.ctr-box input,.ctr-box select{font-size:12px;padding:3px 5px;border:1px solid #ccc;border-radius:4px}'
+      + '@media print{.ctr-cambio{background:none!important;padding:0!important}.ctr-noprint{display:none!important}}';
+    document.head.appendChild(st);
+  } catch(e) {}
+})();
+
+let ofertaVersion = 'contrato';   // 'contrato' | 'original' — solo se usa si hay cambios del contrato
+let _listaContratoActiva = false;
+const _rubrosDelPresupuestoOrig = rubrosDelPresupuesto;
+
+function cambiosContrato() { return (adicionales || []).filter(a => a && a.origen === 'contrato'); }
+function hayCambiosContrato() {
+  return cambiosContrato().some(a => a.manual || (parseFloat(a.cant) || 0) !== 0);
+}
+
+// Lista de trabajos de la obra según el contrato. opts.todos: incluye los
+// quitados (cant 0), para el recuadro de cambios.
+function rubrosSegunContrato(tip, opts) {
+  tip = tip || document.getElementById('p-tipologia')?.value || 'basico';
+  opts = opts || {};
+  const base = _rubrosDelPresupuestoOrig(tip).map(r => Object.assign({}, r, { cantOrig: r.cant }));
+  const porCod = {}; base.forEach(r => { porCod[r.cod] = r; });
+  cambiosContrato().forEach(ad => {
+    if (ad.tipo !== 'correccion') return;          // lo que se cobra aparte va como adicional
+    const d = parseFloat(ad.cant) || 0;
+    if (ad.manual) {
+      const precio = parseFloat(ad.precio) || 0;
+      if (d <= 0 && !opts.todos) return;
+      base.push({ cat: 'TRABAJOS AGREGADOS EN EL CONTRATO', cod: 'ctr#' + ad.id, desc: ad.nombre || '(trabajo sin nombre)',
+                  unid: ad.unidad || 'gl', et: ad.etapa || 'C3', isSub: false, cant: Math.max(0, d), cantOrig: 0,
+                  mat: precio, mo: 0, sub: 0, costo: Math.max(0, d) * precio, contrato: 'nuevo', adId: ad.id, manual: true });
+      return;
+    }
+    let r = porCod[ad.cod];
+    if (!r) {
+      const row = getBancoRow(ad.cod); if (!row) return;
+      const c = costoUnitVigente(ad.cod, tip);
+      const isSub = IS_SUB.has(ad.cod);
+      r = { cat: row[0], cod: ad.cod, desc: row[2], unid: row[3], et: ad.etapa || etapaRubro[ad.cod] || ETAPA_AUTO[ad.cod] || 'C3',
+            isSub, cant: 0, cantOrig: 0, mat: c.mat, mo: c.mo, sub: 0, costo: 0, contrato: 'nuevo', unit: c.mat + c.mo };
+      porCod[ad.cod] = r; base.push(r);
+    } else if (!r.contrato) {
+      r.contrato = 'cambio';
+      r.unit = r.isSub ? (r.cant > 0 ? (r.sub || r.costo) / r.cant : (r.sub || r.costo)) : (r.mat + r.mo);
+    }
+    r.adId = ad.id;
+    r.cant = Math.max(0, (parseFloat(r.cant) || 0) + d);
+    r.costo = r.cant * (r.unit || 0);
+    if (r.isSub) r.sub = r.costo;
+    if (r.cant === r.cantOrig) delete r.contrato;
+  });
+  return opts.todos ? base : base.filter(r => !r.contrato || r.cant > 0);
+}
+
+// Con la lista del contrato activa, todo lo que lee rubrosDelPresupuesto()
+// (Oferta, cómputo, resumen por capítulos, certificación al cliente,
+// especificaciones, cronograma real, cortes, % de avance) lee la del contrato.
+rubrosDelPresupuesto = function(tip) {
+  if (_listaContratoActiva) return rubrosSegunContrato(tip);
+  return _rubrosDelPresupuestoOrig(tip);
+};
+
+function conListaContrato(fn) {
+  if (!hayCambiosContrato() || _listaContratoActiva) return fn();
+  _listaContratoActiva = true;
+  try { return fn(); } finally { _listaContratoActiva = false; }
+}
+// Para los documentos que leen `cantidades` directo (Manual, Garantía).
+function conCantidadesContrato(fn) {
+  if (!hayCambiosContrato()) return fn();
+  const orig = cantidades;
+  const c = {};
+  rubrosSegunContrato().forEach(r => { if (r.cod.indexOf('ctr#') !== 0 && r.cant > 0) c[r.cod] = r.cant; });
+  cantidades = c;
+  try { return fn(); } finally { cantidades = orig; }
+}
+
+function ctrMarca(r, html) {
+  return (r && r.contrato) ? '<span class="ctr-cambio" title="Cambio del contrato">' + html + '</span>' : html;
+}
+function _codsCambiadosContrato() {
+  const s = {};
+  if (!hayCambiosContrato()) return s;
+  rubrosSegunContrato(null, { todos: true }).forEach(r => { if (r.contrato) s[r.cod] = r; });
+  return s;
+}
+// Pinta en amarillo (solo pantalla) los nombres de trabajos cambiados dentro de un contenedor.
+function marcarCambiosContratoEn(el) {
+  if (!el) return;
+  const s = _codsCambiadosContrato();
+  el.querySelectorAll('.nom-doc[data-cod]').forEach(sp => {
+    if (s[sp.getAttribute('data-cod')]) sp.classList.add('ctr-cambio');
+  });
+}
+
+// ── Lista de la cláusula segunda del contrato ──
+function htmlCaracteristicasSegunContrato() {
+  const cats = {};
+  rubrosSegunContrato().forEach(r => {
+    if (!cats[r.cat]) cats[r.cat] = [];
+    const nom = r.manual ? _escDoc(r.desc) : spanNombreDoc(r.cod, r.desc);
+    cats[r.cat].push(ctrMarca(r, nom));
+  });
+  cambiosContrato().filter(a => a.tipo === 'cliente' && (parseFloat(a.cant) || 0) > 0).forEach(a => {
+    const ai = adicInfo(a); if (!ai.ok) return;
+    const k = 'ADICIONALES DEL CONTRATO';
+    if (!cats[k]) cats[k] = [];
+    cats[k].push('<span class="ctr-cambio" title="Cambio del contrato">' + _escDoc(a.manual ? (a.nombre || ai.desc) : ai.desc) + '</span>');
+  });
+  let h = '';
+  Object.entries(cats).forEach(([cat, items]) => { h += `<strong>${cat}:</strong> ${items.join(', ')}.<br>`; });
+  return h || 'Según cómputo y presupuesto adjunto.';
+}
+(function(){
+  const orig = htmlCaracteristicasContrato;
+  htmlCaracteristicasContrato = function() {
+    return hayCambiosContrato() ? htmlCaracteristicasSegunContrato() : orig.apply(this, arguments);
+  };
+})();
+
+// ── Check List con la lista del contrato ──
+(function(){
+  const orig = generarSeccionesCheckList;
+  generarSeccionesCheckList = function() {
+    if (!hayCambiosContrato()) return orig.apply(this, arguments);
+    const grupos = {
+      'Obras Civiles': ['TP', 'FE', 'AL', 'CS'],
+      'Instalación Sanitaria': ['IS', 'IB', 'IC', 'IL'],
+      'Instalación Eléctrica': ['IE'],
+      'Aberturas y Carpinterías': ['AB'],
+      'Pintura y Terminaciones': ['PT', 'OT'],
+      'Exterior': ['QU', 'PI', 'EN', 'CO', 'TE', 'MU']
+    };
+    const lista = rubrosSegunContrato();
+    const usados = {};
+    let html = '';
+    const item = (id, txt) => `<div class="checklist-item"><input type="checkbox" id="cb_${_escDoc(id)}"><label for="cb_${_escDoc(id)}">${txt}</label></div>`;
+    Object.entries(grupos).forEach(([grupo, prefijos]) => {
+      const rs = lista.filter(r => !r.manual && prefijos.includes(r.cod.substring(0, 2)));
+      if (!rs.length) return;
+      html += `<div class="checklist-section"><h3>${grupo}</h3><div class="checklist-items">`;
+      rs.forEach(r => {
+        usados[r.cod] = 1;
+        const nombre = nombreDocRubro(r.cod, r.desc);
+        const comps = glComponentes[r.cod] || [];
+        html += item(r.cod, ctrMarca(r, comps.length ? `${nombre}: ${comps.join(', ')}` : nombre));
+      });
+      html += `</div></div>`;
+    });
+    const otros = lista.filter(r => !usados[r.cod]);
+    if (otros.length) {
+      html += `<div class="checklist-section"><h3>Otros trabajos del contrato</h3><div class="checklist-items">`;
+      otros.forEach(r => { html += item(r.cod, ctrMarca(r, _escDoc(nombreDocRubro(r.cod, r.desc)))); });
+      html += `</div></div>`;
+    }
+    const adsCliente = (adicionales || []).filter(a => a && a.tipo === 'cliente');
+    if (adsCliente.length) {
+      html += `<div class="checklist-section"><h3>Adicionales</h3><div class="checklist-items">`;
+      adsCliente.forEach((ad, i) => {
+        const ai = adicInfo(ad);
+        const nombre = ad.nombre || (ai.ok ? ai.desc : 'Adicional ' + (i + 1));
+        html += item('ad_' + i, ad.origen === 'contrato' ? '<span class="ctr-cambio">' + _escDoc(nombre) + '</span>' : _escDoc(nombre));
+      });
+      html += `</div></div>`;
+    }
+    return html || `<div style="padding:30px;text-align:center;color:#999"><p>⚠ No hay trabajos en el contrato.</p></div>`;
+  };
+})();
+
+// ── Manual y Garantía: leen la lista del contrato ──
+(function(){
+  const om = generarSeccionesManual;
+  generarSeccionesManual = function() { const a = arguments; return conCantidadesContrato(() => om.apply(this, a)); };
+  const og = generarGarantia;
+  generarGarantia = function() { const a = arguments; return conCantidadesContrato(() => og.apply(this, a)); };
+})();
+
+// ── Especificaciones: lista del contrato + trabajos nuevos ──
+(function(){
+  const orig = generarEspecificacionTecnica;
+  generarEspecificacionTecnica = function() {
+    const a = arguments;
+    const res = conListaContrato(() => orig.apply(this, a));
+    if (!hayCambiosContrato()) return res;
+    const cont = document.getElementById('documentoContenido');
+    const tb = cont && cont.querySelector('table tbody');
+    const nuevos = rubrosSegunContrato().filter(r => r.manual);
+    if (tb && nuevos.length) {
+      let h = `<tr><td colspan="2" style="background:#4A6741;color:#fff;font-weight:700;padding:8px 10px;text-transform:uppercase;font-size:12px">Trabajos agregados en el contrato</td></tr>`;
+      nuevos.forEach(r => {
+        const txt = String((especObra && especObra[r.cod]) || '').trim();
+        h += `<tr style="border-bottom:1px solid #eee"><td style="padding:8px 10px;vertical-align:top;width:230px"><strong style="font-size:13px"><span class="ctr-cambio">${_escDoc(r.desc)}</span></strong><div style="font-size:11px;color:#777">unidad: ${_escDoc(r.unid)}</div></td>
+          <td style="padding:8px 10px;vertical-align:top;font-size:12px;line-height:1.5"><div class="esp-doc" contenteditable="true" data-cod="${_escNom(r.cod)}" title="Clic para escribir la especificación de este trabajo.">${txt ? _escDoc(txt).replace(/\n/g,'<br>') : ''}</div>${txt ? '' : '<em style="color:#999;font-size:11px">(escribí arriba la especificación de este trabajo)</em>'}</td></tr>`;
+      });
+      const vacio = tb.querySelector('td[colspan="2"][style*="color:#999"]');
+      if (vacio && /No hay rubros/.test(vacio.textContent)) vacio.parentNode.remove();
+      tb.insertAdjacentHTML('beforeend', h);
+    }
+    marcarCambiosContratoEn(cont);
+    return res;
+  };
+})();
+
+// ── Certificación al cliente ──
+(function(){
+  const orig = rubrosOfertaPorEtapa;
+  rubrosOfertaPorEtapa = function() {
+    const a = arguments;
+    if (!hayCambiosContrato()) return orig.apply(this, a);
+    const res = conListaContrato(() => orig.apply(this, a));
+    const s = _codsCambiadosContrato();
+    Object.values(res).forEach(lst => (lst || []).forEach(it => {
+      if (it.cod && s[it.cod]) it.desc = '<span class="ctr-cambio" title="Cambio del contrato">' + it.desc + '</span>';
+    }));
+    return res;
+  };
+})();
+
+// ── Oferta / presupuesto y cómputo para imprimir ──
+function setOfertaVersion(v) { ofertaVersion = v; renderOfertaPreview(); }
+(function(){
+  const orig = renderOfertaPreview;
+  renderOfertaPreview = function() {
+    const a = arguments;
+    const usar = hayCambiosContrato() && ofertaVersion !== 'original';
+    const res = usar ? conListaContrato(() => orig.apply(this, a)) : orig.apply(this, a);
+    const container = document.getElementById('oferta-preview');
+    if (!container) return res;
+    let sel = document.getElementById('oferta-version-sel');
+    if (!sel && container.parentNode) {
+      sel = document.createElement('div');
+      sel.id = 'oferta-version-sel';
+      sel.className = 'ctr-noprint';
+      container.parentNode.insertBefore(sel, container);
+    }
+    if (sel) {
+      sel.innerHTML = hayCambiosContrato()
+        ? `<div class="ctr-box"><strong>📝 Esta obra tiene cambios en el contrato.</strong> Versión para imprimir:
+             <label style="margin-left:10px"><input type="radio" name="ofv" ${usar ? 'checked' : ''} onchange="setOfertaVersion('contrato')"> Con los cambios del contrato</label>
+             <label style="margin-left:10px"><input type="radio" name="ofv" ${usar ? '' : 'checked'} onchange="setOfertaVersion('original')"> Original (la oferta enviada)</label>
+             <div style="color:#666;margin-top:4px">El total es el mismo en las dos. Lo amarillo es solo para ver en pantalla: no sale al imprimir.</div></div>`
+        : '';
+    }
+    if (usar) marcarCambiosContratoEn(container);
+    return res;
+  };
+})();
+
+// ── Cronograma real, cortes de avance y % de avance ──
+(function(){
+  ['renderGanttReal', 'calcularAvanceObra', 'avanceEtapasCronoReal', 'rubrosPendientesHasta', 'renderCortesAdmin'].forEach(n => {
+    const orig = window[n];
+    if (typeof orig !== 'function') return;
+    window[n] = function() { const a = arguments; return conListaContrato(() => orig.apply(this, a)); };
+  });
+})();
+
+// ── Contrato: se guarda solo al imprimir ──
+(function(){
+  const orig = exportarDocumentoPDF;
+  exportarDocumentoPDF = async function() {
+    try {
+      const tipo = (document.getElementById('tipoDocumento') || {}).value;
+      if (tipo === 'contrato') {
+        contratoGuardado = { html: document.getElementById('documentoContenido').innerHTML, fecha: new Date().toISOString() };
+        if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
+        renderPanelNombresDoc();
+      }
+    } catch(e) { console.warn('[contrato] no se pudo guardar al imprimir', e); }
+    return orig.apply(this, arguments);
+  };
+})();
+
+// ── Recuadro "Cambios del contrato" (Documentos → Contrato) ──
+function _refrescarTrasCambioContrato() {
+  if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
+  try { if (typeof recalcular === 'function') recalcular(); } catch(e) { console.warn(e); }
+  try { if (typeof renderTablaAdicionales === 'function') renderTablaAdicionales(); } catch(e) {}
+  try { refrescarCaracteristicasContrato(); } catch(e) {}
+  try { if (contratoGuardado && document.getElementById('documentoContenido')) contratoGuardado.html = document.getElementById('documentoContenido').innerHTML; } catch(e) {}
+  renderPanelNombresDoc();
+}
+function setCantContrato(cod, val) {
+  const v = Math.max(0, parseFloat(String(val).replace(',', '.')) || 0);
+  const base = _rubrosDelPresupuestoOrig().find(r => r.cod === cod);
+  const cantBase = base ? (parseFloat(base.cant) || 0) : 0;
+  const delta = Math.round((v - cantBase) * 1000) / 1000;
+  let ad = cambiosContrato().find(a => !a.manual && a.tipo === 'correccion' && a.cod === cod);
+  if (!ad && delta !== 0) {
+    ad = { id: 'ctr_' + Date.now(), origen: 'contrato', tipo: 'correccion', cod, cant: 0,
+           etapa: (base && base.et) || etapaRubro[cod] || ETAPA_AUTO[cod] || 'C3' };
+    adicionales.push(ad);
+  }
+  if (ad) {
+    if (delta === 0) adicionales = adicionales.filter(x => x !== ad);
+    else ad.cant = delta;
+  }
+  _refrescarTrasCambioContrato();
+}
+function agregarDelBancoContrato() {
+  const s = document.getElementById('ctr-banco-sel');
+  const q = document.getElementById('ctr-banco-cant');
+  const cod = s && s.value;
+  if (!cod) { alert('Elegí un trabajo del Banco.'); return; }
+  const actual = rubrosSegunContrato(null, { todos: true }).find(r => r.cod === cod);
+  const add = parseFloat(q && q.value) || 1;
+  setCantContrato(cod, (actual ? actual.cant : 0) + add);
+}
+function agregarTrabajoNuevoContrato() {
+  adicionales.push({ id: 'ctr_' + Date.now(), origen: 'contrato', tipo: 'correccion', manual: true,
+                     nombre: '', unidad: 'gl', precio: 0, cant: 1, etapa: 'C3', clase: 'mo', margen: 50 });
+  _refrescarTrasCambioContrato();
+}
+function setCampoCambioContrato(id, campo, val) {
+  const ad = cambiosContrato().find(a => a.id === id); if (!ad) return;
+  if (campo === 'cant' || campo === 'precio') ad[campo] = parseFloat(String(val).replace(',', '.')) || 0;
+  else if (campo === 'cobra') { ad.tipo = val ? 'cliente' : 'correccion'; if (ad.margen == null) ad.margen = 50; }
+  else ad[campo] = val;
+  _refrescarTrasCambioContrato();
+}
+function quitarCambioContrato(id) {
+  adicionales = adicionales.filter(a => !(a && a.origen === 'contrato' && a.id === id));
+  _refrescarTrasCambioContrato();
+}
+function htmlCambiosContrato() {
+  const tip = document.getElementById('p-tipologia')?.value || 'basico';
+  const lista = rubrosSegunContrato(tip, { todos: true });
+  const ET = ['C1','C2','C3','R'];
+  const optEt = (v) => ET.map(e => `<option value="${e}" ${e === v ? 'selected' : ''}>${e}</option>`).join('');
+  let filas = '';
+  lista.filter(r => !r.manual).forEach(r => {
+    const quitado = r.contrato && r.cant <= 0;
+    filas += `<tr${r.contrato ? ' style="background:#FFF9C4"' : ''}>
+      <td>${_escDoc(nombreDocRubro(r.cod, r.desc))}${r.contrato === 'nuevo' ? ' <em style="color:#8D6E00">(agregado)</em>' : ''}${quitado ? ' <em style="color:#C00000">(quitado)</em>' : ''}</td>
+      <td style="color:#777">${_escDoc(r.unid)}</td>
+      <td style="text-align:right;color:#777">${fmtN(r.cantOrig || 0)}</td>
+      <td><input type="number" step="any" min="0" value="${Math.round(r.cant * 1000) / 1000}" style="width:80px;text-align:right" onchange="setCantContrato('${_escNom(r.cod)}', this.value)"></td>
+      <td>${r.cant > 0 ? `<button class="btn btn-outline btn-sm" title="Quitar este trabajo del contrato" onclick="setCantContrato('${_escNom(r.cod)}', 0)">✕</button>` : (r.cantOrig > 0 ? `<button class="btn btn-outline btn-sm" title="Volver a la cantidad del presupuesto" onclick="setCantContrato('${_escNom(r.cod)}', ${r.cantOrig})">↩</button>` : '')}</td>
+    </tr>`;
+  });
+  let nuevos = '';
+  cambiosContrato().filter(a => a.manual).forEach(a => {
+    nuevos += `<tr style="background:#FFF9C4">
+      <td colspan="5"><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <input type="text" placeholder="Nombre del trabajo" value="${_escNom(a.nombre || '')}" style="flex:1;min-width:180px" onchange="setCampoCambioContrato('${a.id}','nombre',this.value)">
+        <input type="number" step="any" min="0" value="${a.cant}" title="Cantidad" style="width:70px;text-align:right" onchange="setCampoCambioContrato('${a.id}','cant',this.value)">
+        <input type="text" value="${_escNom(a.unidad || 'gl')}" title="Unidad" style="width:50px" onchange="setCampoCambioContrato('${a.id}','unidad',this.value)">
+        <input type="number" step="any" min="0" value="${a.precio || ''}" placeholder="costo unit. ₲" title="Tu costo por unidad" style="width:110px;text-align:right" onchange="setCampoCambioContrato('${a.id}','precio',this.value)">
+        <select title="Va a" onchange="setCampoCambioContrato('${a.id}','clase',this.value)">
+          <option value="mo" ${a.clase === 'mo' ? 'selected' : ''}>Mano de obra</option>
+          <option value="mat" ${a.clase === 'mat' ? 'selected' : ''}>Material</option>
+          <option value="sub" ${a.clase === 'sub' ? 'selected' : ''}>Subcontrato</option>
+        </select>
+        <select title="Etapa" onchange="setCampoCambioContrato('${a.id}','etapa',this.value)">${optEt(a.etapa || 'C3')}</select>
+        <label title="Si lo marcás, se cobra aparte como adicional y sube el total"><input type="checkbox" ${a.tipo === 'cliente' ? 'checked' : ''} onchange="setCampoCambioContrato('${a.id}','cobra',this.checked)"> se cobra aparte</label>
+        <button class="btn btn-outline btn-sm" title="Quitar" onclick="quitarCambioContrato('${a.id}')">✕</button>
+      </div></td></tr>`;
+  });
+  const opBanco = banco.filter(r => r && r[1]).map(r => `<option value="${_escNom(r[1])}">${_escDoc(r[1] + ' — ' + r[2])}</option>`).join('');
+  let pf = 0, delta = 0;
+  try { pf = calcular().pf || 0; } catch(e) {}
+  cambiosContrato().forEach(a => {
+    if (a.tipo !== 'correccion') return;
+    const ai = adicInfo(a, tip); if (!ai.ok) return;
+    delta += (parseFloat(a.cant) || 0) * (ai.mat + ai.mo);
+  });
+  const resumen = hayCambiosContrato()
+    ? `Precio del contrato: <strong>₲ ${fmtN(Math.round(pf))}</strong>. Tu costo ${delta >= 0 ? 'sube' : 'baja'} <strong>₲ ${fmtN(Math.round(Math.abs(delta)))}</strong> con estos cambios. Todo lo amarillo sale así en Compras, Certificados, Check List, Especificaciones, Manual, Garantía, Cronograma y en el presupuesto impreso.`
+    : `Sin cambios: el contrato y todos los documentos salen igual que el presupuesto aprobado.`;
+  return `<div class="ctr-box ctr-noprint">
+    <div style="font-weight:700;font-size:13px;color:#4A6741">📝 Cambios del contrato</div>
+    <div style="margin-top:4px">${resumen}</div>
+    <details${hayCambiosContrato() ? ' open' : ''} style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">Ver y cambiar los trabajos del contrato</summary>
+    <table><thead><tr><th>Trabajo</th><th>Unid.</th><th style="text-align:right">Presupuesto</th><th>Contrato</th><th></th></tr></thead><tbody>${filas}${nuevos}</tbody></table>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">
+      <select id="ctr-banco-sel" style="max-width:340px"><option value="">— Agregar un trabajo del Banco —</option>${opBanco}</select>
+      <input id="ctr-banco-cant" type="number" step="any" min="0" value="1" style="width:70px;text-align:right" title="Cantidad">
+      <button class="btn btn-outline btn-sm" onclick="agregarDelBancoContrato()">➕ Agregar</button>
+      <button class="btn btn-outline btn-sm" onclick="agregarTrabajoNuevoContrato()">➕ Trabajo nuevo (fuera del Banco)</button>
+    </div></details></div>`;
+}
+(function(){
+  const orig = renderPanelNombresDoc;
+  renderPanelNombresDoc = function() {
+    const r = orig.apply(this, arguments);
+    try {
+      const tipo = (document.getElementById('tipoDocumento') || {}).value;
+      const p = document.getElementById('docRubrosPanel');
+      if (p && tipo === 'contrato') p.insertAdjacentHTML('beforeend', htmlCambiosContrato());
+    } catch(e) { console.warn('[contrato] recuadro', e); }
+    return r;
+  };
+})();
+</script>
+
 </body>
 </html>
