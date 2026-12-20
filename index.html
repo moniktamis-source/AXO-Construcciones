@@ -1041,7 +1041,7 @@
         </div>
         <div class="form-group" style="justify-content:flex-end;display:flex;align-items:flex-end">
           <button class="btn btn-primary" onclick="agregarFeriado()">+ Agregar</button>
-          <button class="btn btn-outline" style="margin-left:8px" onclick="cargarFeriadosParaguay()">📋 Cargar feriados Paraguay 2026</button>
+          <button class="btn btn-outline" style="margin-left:8px" onclick="cargarFeriadosParaguay()">📋 Cargar feriados Paraguay</button>
         </div>
       </div>
       <div id="cal-feriados-lista"></div>
@@ -7611,6 +7611,7 @@ const FERIADOS_PY_2026 = [
   { fecha: '2026-05-14', desc: 'Independencia Nacional' },
   { fecha: '2026-05-15', desc: 'Independencia Nacional' },
   { fecha: '2026-06-12', desc: 'Paz del Chaco' },
+  { fecha: '2026-06-22', desc: 'Jura de la Constitución (trasladado)' },
   { fecha: '2026-08-15', desc: 'Fundación de Asunción' },
   { fecha: '2026-09-29', desc: 'Victoria de Boquerón' },
   { fecha: '2026-12-08', desc: 'Virgen de Caacupé' },
@@ -7628,11 +7629,57 @@ const FERIADOS_PY_2027 = [
   { fecha: '2027-05-14', desc: 'Independencia Nacional' },
   { fecha: '2027-05-15', desc: 'Independencia Nacional' },
   { fecha: '2027-06-12', desc: 'Paz del Chaco' },
+  { fecha: '2027-06-20', desc: 'Jura de la Constitución' },
   { fecha: '2027-08-15', desc: 'Fundación de Asunción' },
   { fecha: '2027-09-29', desc: 'Victoria de Boquerón' },
   { fecha: '2027-12-08', desc: 'Virgen de Caacupé' },
   { fecha: '2027-12-25', desc: 'Navidad' },
 ];
+// 20/12/2026 — Feriados 2028 (fechas de ley, Ley 7544/2025; Pascua 16/04/2028).
+const FERIADOS_PY_2028 = [
+  { fecha: '2028-01-01', desc: 'Año Nuevo' },
+  { fecha: '2028-03-01', desc: 'Día de los Héroes' },
+  { fecha: '2028-04-13', desc: 'Jueves Santo' },
+  { fecha: '2028-04-14', desc: 'Viernes Santo' },
+  { fecha: '2028-05-01', desc: 'Día del Trabajador' },
+  { fecha: '2028-05-14', desc: 'Independencia Nacional' },
+  { fecha: '2028-05-15', desc: 'Independencia Nacional' },
+  { fecha: '2028-06-12', desc: 'Paz del Chaco' },
+  { fecha: '2028-06-20', desc: 'Jura de la Constitución' },
+  { fecha: '2028-08-15', desc: 'Fundación de Asunción' },
+  { fecha: '2028-09-29', desc: 'Victoria de Boquerón' },
+  { fecha: '2028-12-08', desc: 'Virgen de Caacupé' },
+  { fecha: '2028-12-25', desc: 'Navidad' },
+];
+const FERIADOS_PY = FERIADOS_PY_2026.concat(FERIADOS_PY_2027, FERIADOS_PY_2028);
+
+// 20/12/2026 — FERIADOS AUTOMÁTICOS. Antes los feriados solo se descontaban si alguien
+// apretaba "Cargar feriados Paraguay" en el Calendario de cada obra; una obra nueva
+// arrancaba sin feriados y el cronograma contaba el 25/12 y el 1/1 como días de trabajo
+// (pasó con Charles). Ahora:
+//  - toda obra NO aprobada (presupuestos nuevos o en curso) recibe los feriados de
+//    Paraguay sola al crearse o abrirse, y queda marcada con calConfig.feriadosPY = true;
+//  - una obra aprobada o finalizada SIN esa marca no se toca (su cronograma ya se pactó);
+//  - una obra aprobada CON la marca recibe los años nuevos que se agreguen a la lista.
+// Si se borra a mano un feriado nacional (porque esa obra trabaja ese día), queda en
+// calConfig.feriadosQuitados y no se vuelve a agregar.
+function aplicarFeriadosPY() {
+  if (!Array.isArray(calConfig.feriados)) calConfig.feriados = [];
+  if (!Array.isArray(calConfig.feriadosData)) calConfig.feriadosData = [];
+  const quitados = Array.isArray(calConfig.feriadosQuitados) ? calConfig.feriadosQuitados : [];
+  let cambio = calConfig.feriadosPY !== true;
+  FERIADOS_PY.forEach(f => {
+    if (quitados.includes(f.fecha)) return;
+    if (!calConfig.feriados.includes(f.fecha)) { calConfig.feriados.push(f.fecha); cambio = true; }
+    if (!calConfig.feriadosData.some(d => d.fecha === f.fecha)) { calConfig.feriadosData.push({ fecha: f.fecha, desc: f.desc }); cambio = true; }
+  });
+  calConfig.feriadosPY = true;
+  return cambio;
+}
+function feriadosPYCorresponde() {
+  if (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado') return calConfig.feriadosPY === true;
+  return true;
+}
 
 // ════════════════════════════════════════════════════════
 // UTILIDADES
@@ -10464,6 +10511,7 @@ function agregarFeriado() {
   const fecha = document.getElementById('cal-feriado-fecha')?.value;
   const desc = document.getElementById('cal-feriado-desc')?.value || 'Feriado';
   if (!fecha) return;
+  if (Array.isArray(calConfig.feriadosQuitados)) calConfig.feriadosQuitados = calConfig.feriadosQuitados.filter(f => f !== fecha);
   if (!calConfig.feriados.includes(fecha)) {
     calConfig.feriados.push(fecha);
     if (!calConfig.feriadosData) calConfig.feriadosData = [];
@@ -10477,19 +10525,18 @@ function agregarFeriado() {
 }
 
 function cargarFeriadosParaguay() {
-  FERIADOS_PY_2026.concat(FERIADOS_PY_2027).forEach(f => {
-    if (!calConfig.feriados.includes(f.fecha)) {
-      calConfig.feriados.push(f.fecha);
-      if (!calConfig.feriadosData) calConfig.feriadosData = [];
-      calConfig.feriadosData.push(f);
-    }
-  });
+  calConfig.feriadosQuitados = [];   // carga manual: vuelven todos
+  aplicarFeriadosPY();
   renderFeriadosLista();
   actualizarCalendario();
   autosaveSeguimiento();   // el cambio queda guardado y sube a la nube
 }
 
 function eliminarFeriado(fecha) {
+  if (FERIADOS_PY.some(f => f.fecha === fecha)) {
+    if (!Array.isArray(calConfig.feriadosQuitados)) calConfig.feriadosQuitados = [];
+    if (!calConfig.feriadosQuitados.includes(fecha)) calConfig.feriadosQuitados.push(fecha);
+  }
   calConfig.feriados = calConfig.feriados.filter(f => f !== fecha);
   calConfig.feriadosData = (calConfig.feriadosData || []).filter(f => f.fecha !== fecha);
   renderFeriadosLista();
@@ -18806,6 +18853,9 @@ function cambiarEstadoProyecto(nuevoEstado) {
     };
     estadoProyecto = 'aprobado';
     cronoRevision = { revisado: false, aprobado: new Date().toISOString() };
+    // La obra aprobada lleva los feriados de Paraguay (si alguien los había sacado a mano, se respeta).
+    aplicarFeriadosPY();
+    if (typeof actualizarCalendario === 'function') actualizarCalendario();
   } else if (nuevoEstado === 'no_aprobado' && (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado')) {
     if (!confirm('¿Volver a "No Aprobado"?\n\nSe descongela el presupuesto: las cantidades y precios volverán a actualizarse en vivo con el Banco de Precios. Los Adicionales y Ajustes registrados se mantienen guardados pero dejan de aplicarse hasta que vuelvas a aprobar.')) return;
     snapshotAprobado = null;
@@ -20088,6 +20138,11 @@ function aplicarProyectoSerializado(data) {
   especObra        = data.especObra ? JSON.parse(JSON.stringify(data.especObra)) : {};
   docsGuardados    = data.docsGuardados ? JSON.parse(JSON.stringify(data.docsGuardados)) : {};
 
+  // Feriados de Paraguay automáticos (ver aplicarFeriadosPY): obras no aprobadas siempre;
+  // aprobadas/finalizadas solo si ya tenían la marca. Queda guardado con el próximo guardado.
+  if (feriadosPYCorresponde()) aplicarFeriadosPY();
+  if (typeof renderFeriadosLista === 'function') renderFeriadosLista();
+
   // REGLA: una obra aprobada se sella sola al abrirse. Ver autoSellarSnapshot().
   if (autoSellarSnapshot() && typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
 
@@ -20369,6 +20424,7 @@ function nuevoProyectoVacio() {
   proyectoActualNombre = null;
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
   estadoProyecto = 'no_aprobado'; snapshotAprobado = null; cronoRevision = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
+  calConfig.feriadosQuitados = []; aplicarFeriadosPY(); if (typeof renderFeriadosLista === 'function') renderFeriadosLista();
   vencimientos = { actaEntrega:'', subcontratos:{} };
   hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
   ['p-cliente','p-proyecto','p-ubicacion','p-contacto'].forEach(id => { const el = document.getElementById(id); if (el) el.value=''; });
@@ -20572,6 +20628,7 @@ function confirmarImportExcel() {
   proyectoActualNombre = null;
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
   estadoProyecto = 'no_aprobado'; snapshotAprobado = null; cronoRevision = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
+  calConfig.feriadosQuitados = []; aplicarFeriadosPY(); if (typeof renderFeriadosLista === 'function') renderFeriadosLista();
   vencimientos = { actaEntrega:'', subcontratos:{} };
   hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
 
@@ -20809,6 +20866,7 @@ function crearProyectoDesdePlantilla(nombre) {
   proyectoActualNombre = null;
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
   estadoProyecto = 'no_aprobado'; snapshotAprobado = null; cronoRevision = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
+  calConfig.feriadosQuitados = []; aplicarFeriadosPY(); if (typeof renderFeriadosLista === 'function') renderFeriadosLista();
   vencimientos = { actaEntrega:'', subcontratos:{} };
   hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
 
