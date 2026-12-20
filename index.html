@@ -7139,6 +7139,13 @@ let cantidades = {}; // cod -> cantidad
 let proyectoActualNombre = null; // nombre con el que está guardado el proyecto actual, si ya se guardó/cargó alguna vez
 let estadoProyecto = 'no_aprobado'; // 'no_aprobado' | 'aprobado' | 'finalizado'
 let snapshotAprobado = null; // congela cantidades, precios del banco y tipología al momento de aprobar
+// 19/12/2026 — revisión del cronograma después de aprobar. null = obra aprobada antes de esto
+// (se toma como revisada). { revisado:false, aprobado } se pone al pasar a Aprobado; al marcarlo
+// revisado queda { revisado:true, fecha, aprobado }.
+let cronoRevision = null;
+function cronoPendienteRevision() { return estadoProyecto === 'aprobado' && !!cronoRevision && cronoRevision.revisado === false; }
+// El Cronograma Oferta se congela al aprobar, salvo mientras está pendiente de revisión.
+function cronoOfertaCongelado() { return (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado') && !cronoPendienteRevision(); }
 let adicionales = []; // [{ id, cod, cant, tipo: 'cliente'|'correccion', etapa }]
 let subcontratos = {}; // cod -> precio subcontrato
 let vencimientos = { actaEntrega: '', subcontratos: {} }; // actaEntrega: 'YYYY-MM-DD'; subcontratos: cod -> 'YYYY-MM-DD' (vencimiento de cuota)
@@ -10554,7 +10561,7 @@ function diasSugeridosCategoria(cat) {
 }
 
 function generarCronograma() {
-  if (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado') {
+  if (cronoOfertaCongelado()) {
     alert('El Cronograma Oferta está congelado porque el presupuesto está ' + (estadoProyecto === 'aprobado' ? 'Aprobado' : 'Finalizado') + '.\n\nPara reprogramar el plan primero volvé el estado a "No Aprobado" en Costeo (Paso 3).\n\nPara registrar avances o cambios reales de obra usá el Cronograma de Seguimiento (Ejecución), que es independiente y siempre editable.');
     renderGantt();
     return;
@@ -10607,7 +10614,7 @@ function generarCronograma() {
 // reparte la diferencia entre el resto. Podés seguir retocando cualquier rubro a mano
 // después — esta función no se vuelve a aplicar sola, solo cuando la llamás de nuevo.
 function escalarCronogramaAPlazo(diasObjetivo) {
-  if (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado') {
+  if (cronoOfertaCongelado()) {
     alert('El Cronograma Oferta está congelado porque el presupuesto está ' + (estadoProyecto === 'aprobado' ? 'Aprobado' : 'Finalizado') + '.\n\nPara reprogramar el plan primero volvé el estado a "No Aprobado" en Costeo (Paso 3).');
     return;
   }
@@ -10879,7 +10886,7 @@ function setFechaFijaRubro(cod, val) {
 // aplicar lo que corresponda — así sacar una fecha fija o una dependencia realmente
 // libera al rubro, en vez de dejarlo huérfano en el valor viejo.
 function recalcularSecuenciaCronograma(silencioso) {
-  if (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado') {
+  if (cronoOfertaCongelado()) {
     if (!silencioso) alert('El Cronograma Oferta está congelado — volvé el proyecto a "No Aprobado" para recalcular.');
     return;
   }
@@ -10972,7 +10979,7 @@ function recalcularSecuenciaCronograma(silencioso) {
 function renderDependenciasRubroPanel() {
   const activos = rubrosActivosOrdenados();
   if (activos.length < 2) return '';
-  const congelado = (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado');
+  const congelado = cronoOfertaCongelado();
 
   const porCat = [];
   let catActual = null, grupo = null;
@@ -11091,7 +11098,7 @@ function asignarDependenciaEnBloque() {
 // orden natural del banco. Es un atajo — arma de una sola vez lo que armarías rubro a
 // rubro; después seguís pudiendo ajustar cualquiera a mano, como siempre.
 function secuenciarAutomaticamentePorEtapa() {
-  if (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado') { alert('El Cronograma Oferta está congelado — volvé el proyecto a "No Aprobado" para reprogramar.'); return; }
+  if (cronoOfertaCongelado()) { alert('El Cronograma Oferta está congelado — volvé el proyecto a "No Aprobado" para reprogramar.'); return; }
   const activos = rubrosActivosOrdenados();
   if (activos.length < 2) { alert('Necesitás al menos 2 rubros activos para secuenciar.'); return; }
   if (!confirm('Esto completa automáticamente, DENTRO de cada etapa, la dependencia de los rubros que todavía no tengan una configurada (cada uno va a empezar cuando termine el anterior de su misma etapa). Los que ya configuraste a mano no se tocan.\n\n¿Continuar?')) return;
@@ -11162,7 +11169,7 @@ function fijarDuracionSeleccionCrono(valStr) {
   autosaveSeguimiento();   // el cambio queda guardado y sube a la nube
 }
 function renderSeleccionCronoToolbar() {
-  const congelado = (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado');
+  const congelado = cronoOfertaCongelado();
   if (congelado) return '';
   return `<div class="card" style="margin-bottom:12px">
     <div class="card-body" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -11197,7 +11204,7 @@ function renderGantt() {
   const totalSemanas = Math.max(cronoSemanas || 13, semanasCronograma);
   const totalDiasHabiles = calConfig.diasHabiles || (totalSemanas * diasLaboralesSem);
   const vista = cronoVista;
-  const congelado = (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado');
+  const congelado = cronoOfertaCongelado();
 
   const btnRegen = document.getElementById('btn-regen-crono');
   if (btnRegen) {
@@ -18798,6 +18805,7 @@ function cambiarEstadoProyecto(nuevoEstado) {
              util:pct(document.getElementById('idx-util')?.value) },
     };
     estadoProyecto = 'aprobado';
+    cronoRevision = { revisado: false, aprobado: new Date().toISOString() };
   } else if (nuevoEstado === 'no_aprobado' && (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado')) {
     if (!confirm('¿Volver a "No Aprobado"?\n\nSe descongela el presupuesto: las cantidades y precios volverán a actualizarse en vivo con el Banco de Precios. Los Adicionales y Ajustes registrados se mantienen guardados pero dejan de aplicarse hasta que vuelvas a aprobar.')) return;
     snapshotAprobado = null;
@@ -20004,6 +20012,8 @@ function serializarProyectoActual() {
     cuadrillaTamano: cuadrillaTamano,
     dependenciasRubro: JSON.parse(JSON.stringify(dependenciasRubro)),
     estadoProyecto:   estadoProyecto,
+    // undefined = no se escribe (obras aprobadas antes del 19/12/2026 quedan como estaban)
+    cronoRevision:    (cronoRevision && (estadoProyecto === 'aprobado' || estadoProyecto === 'finalizado')) ? JSON.parse(JSON.stringify(cronoRevision)) : undefined,
     snapshotAprobado: snapshotAprobado ? JSON.parse(JSON.stringify(snapshotAprobado)) : null,
     adicionales:      JSON.parse(JSON.stringify(adicionales)),
     vencimientos:     JSON.parse(JSON.stringify(vencimientos)),
@@ -20068,6 +20078,7 @@ function aplicarProyectoSerializado(data) {
   cronogramaSeleccion.clear();
   estadoProyecto   = data.estadoProyecto || 'no_aprobado';
   snapshotAprobado = data.snapshotAprobado ? JSON.parse(JSON.stringify(data.snapshotAprobado)) : null;
+  cronoRevision    = data.cronoRevision ? JSON.parse(JSON.stringify(data.cronoRevision)) : null;
   adicionales      = data.adicionales ? JSON.parse(JSON.stringify(data.adicionales)) : [];
   vencimientos     = data.vencimientos ? JSON.parse(JSON.stringify(data.vencimientos)) : { actaEntrega:'', subcontratos:{} };
   hitos            = data.hitos ? JSON.parse(JSON.stringify(data.hitos)) : [];
@@ -20357,7 +20368,7 @@ function nuevoProyectoVacio() {
   cronograma = {}; cronogramaAdic = {}; cronogramaRealAdic = {}; cronogramaReal = {}; fechaInicioReal = null; adjudicaciones = {}; proveedoresAdj = { mat:['','',''], mo:['','',''], sub:['','',''] }; ejecucion = {}; certRet = { modo:'pct', val:0 }; cobrosReales = {}; movimientos = []; cronoSemanas = 13; cuadrillaTamano = 3; dependenciasRubro = {}; cronogramaSeleccion.clear();
   proyectoActualNombre = null;
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
-  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
+  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; cronoRevision = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
   vencimientos = { actaEntrega:'', subcontratos:{} };
   hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
   ['p-cliente','p-proyecto','p-ubicacion','p-contacto'].forEach(id => { const el = document.getElementById(id); if (el) el.value=''; });
@@ -20560,7 +20571,7 @@ function confirmarImportExcel() {
   cronograma = {}; cronogramaAdic = {}; cronogramaRealAdic = {}; cronogramaReal = {}; fechaInicioReal = null; adjudicaciones = {}; proveedoresAdj = { mat:['','',''], mo:['','',''], sub:['','',''] }; ejecucion = {}; certRet = { modo:'pct', val:0 }; cobrosReales = {}; movimientos = []; cronoSemanas = 13; cuadrillaTamano = 3; dependenciasRubro = {}; cronogramaSeleccion.clear();
   proyectoActualNombre = null;
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
-  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
+  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; cronoRevision = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
   vencimientos = { actaEntrega:'', subcontratos:{} };
   hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
 
@@ -20797,7 +20808,7 @@ function crearProyectoDesdePlantilla(nombre) {
   cronograma = {}; cronogramaAdic = {}; cronogramaRealAdic = {}; cronogramaReal = {}; fechaInicioReal = null; adjudicaciones = {}; proveedoresAdj = { mat:['','',''], mo:['','',''], sub:['','',''] }; ejecucion = {}; certRet = { modo:'pct', val:0 }; cobrosReales = {}; movimientos = []; cronoSemanas = 13; cuadrillaTamano = 3; dependenciasRubro = {}; cronogramaSeleccion.clear();
   proyectoActualNombre = null;
   obraAnclaActual = null;   // obra nueva: ancla propia, para no heredar el Libro de la anterior
-  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
+  estadoProyecto = 'no_aprobado'; snapshotAprobado = null; cronoRevision = null; adicionales = []; itemsManuales = []; adelantos = []; socios = JSON.parse(JSON.stringify(SOCIOS_DEFAULT));
   vencimientos = { actaEntrega:'', subcontratos:{} };
   hitos = []; cortesAdmin = []; nombresDoc = {}; contratoGuardado = null; especObra = {}; docsGuardados = {};
 
@@ -22284,6 +22295,258 @@ function quitarCambioContrato(id) {
   adicionales = adicionales.filter(a => !(a && a.origen === 'contrato' && a.id === id));
   _refrescarTrasCambioContrato();
 }
+</script>
+<script>
+// ══════════════════════════════════════════════════════════════════════
+// REVISIÓN DEL CRONOGRAMA AL APROBAR (19/12/2026)
+// Pedido de Monica: "Cuando pasamos aprobado, que salte un mensaje que hay
+// que verificar el cronograma, la fecha de inicio de la obra y demás."
+// - Al pasar a Aprobado: aviso con fecha de inicio, fin previsto y etapas vs pagos.
+// - Hasta marcarlo revisado: marca "Cronograma sin revisar" (solo pantalla) en la
+//   barra, el Cronograma, la Oferta y Documentos; el Cronograma Oferta sigue editable.
+// - Al imprimir un documento del cliente con la revisión pendiente: aviso antes.
+// - Obras aprobadas antes de esto (sin cronoRevision): no se marca nada.
+// ══════════════════════════════════════════════════════════════════════
+(function(){
+  const css = document.createElement('style');
+  css.textContent = `
+    .crono-rev-aviso{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#FFF3E0;border:2px solid #FB8C00;color:#8A4B00;border-radius:8px;padding:10px 14px;margin:0 0 12px;font-size:13px}
+    .crono-rev-aviso strong{color:#E65100}
+    .crono-rev-aviso .crv-txt{flex:1;min-width:220px}
+    .crono-rev-aviso button{font-size:12px}
+    #barra-crono-pendiente{font-size:11px;font-weight:700;padding:3px 10px;border-radius:12px;background:#FFB300;color:#3E2700;cursor:pointer;display:none}
+    #crono-rev-modal{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100000;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:30px 12px}
+    #crono-rev-modal .crv-card{background:#fff;color:#1C1C1C;border-radius:12px;max-width:600px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3);font-family:'Segoe UI',Arial,sans-serif}
+    #crono-rev-modal .crv-head{background:#4A6741;color:#fff;padding:14px 18px;border-radius:12px 12px 0 0;font-size:16px;font-weight:700}
+    #crono-rev-modal .crv-body{padding:16px 18px;font-size:13px;line-height:1.45}
+    #crono-rev-modal ol{margin:6px 0 10px 18px;padding:0}
+    #crono-rev-modal li{margin:4px 0}
+    #crono-rev-modal table{width:100%;border-collapse:collapse;margin:6px 0 8px;font-size:12px}
+    #crono-rev-modal th{background:#E8F0E5;text-align:left;padding:5px 6px}
+    #crono-rev-modal td{padding:5px 6px;border-bottom:1px solid #eee}
+    #crono-rev-modal .crv-alerta{background:#FFEBEE;color:#B71C1C;border-radius:6px;padding:6px 10px;margin:4px 0}
+    #crono-rev-modal .crv-nota{color:#666;font-size:12px;margin-top:8px}
+    #crono-rev-modal .crv-pie{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;padding:12px 18px;border-top:1px solid #eee}
+    @media print{ .crono-rev-aviso,#barra-crono-pendiente,#crono-rev-modal{display:none !important} }
+  `;
+  document.head.appendChild(css);
+})();
+
+function _crvFecha(d) {
+  if (!d) return '';
+  const x = new Date(d);
+  if (isNaN(x)) return '';
+  return String(x.getDate()).padStart(2, '0') + '/' + String(x.getMonth() + 1).padStart(2, '0') + '/' + x.getFullYear();
+}
+function _crvFechaDia(dia) {
+  if (!calConfig || !calConfig.fechaInicio || !dia) return null;
+  const r = diasHabilesACalendario(dia, calConfig.fechaInicio);
+  return r ? r.fechaFin : null;
+}
+function _crvGs(n) { return '₲ ' + Math.round(n || 0).toLocaleString('es-PY'); }
+
+// Fecha de inicio, fin previsto y, por etapa de cobro: % pactado, monto y desde-hasta de sus trabajos.
+function resumenRevisionCronograma() {
+  const pct = (snapshotAprobado && snapshotAprobado.planPago) || etapasPct || {};
+  let pf = 0;
+  try { pf = calcular().pf || 0; } catch (e) {}
+  const porEtapa = {};
+  ETAPAS_ORDEN.forEach(e => { porEtapa[e] = { ini: null, fin: null, n: 0 }; });
+  let rubros = [];
+  try { rubros = rubrosActivosOrdenados(); } catch (e) {}
+  let conCrono = 0;
+  rubros.forEach(({ cod }) => {
+    const c = cronograma && cronograma[cod];
+    if (!c) return;
+    conCrono++;
+    const e = etapaDeRubro(cod);
+    const p = porEtapa[e] || (porEtapa[e] = { ini: null, fin: null, n: 0 });
+    const ini = c.inicioDia || 1, fin = (c.inicioDia || 1) + (c.duracionDias || 1) - 1;
+    p.n++;
+    if (p.ini == null || ini < p.ini) p.ini = ini;
+    if (p.fin == null || fin > p.fin) p.fin = fin;
+  });
+  const maxDia = calcularMaxDiaCronograma();
+  const alertas = [];
+  if (!calConfig || !calConfig.fechaInicio) alertas.push('No hay fecha de inicio de obra cargada.');
+  if (!conCrono) alertas.push('El cronograma todavía no está armado.');
+  else if (conCrono < rubros.length) alertas.push((rubros.length - conCrono) + ' trabajo(s) del presupuesto no tienen fechas en el cronograma.');
+  ETAPAS_ORDEN.forEach(e => {
+    if (e === 'R') return;
+    if ((parseFloat(pct[e]) || 0) > 0 && conCrono && !porEtapa[e].n) alertas.push('La etapa ' + e + ' tiene ' + pct[e] + '% de pago pero ningún trabajo en el cronograma.');
+  });
+  return {
+    fechaInicio: calConfig && calConfig.fechaInicio ? calConfig.fechaInicio : null,
+    fechaFin: _crvFechaDia(maxDia),
+    diasHabiles: maxDia,
+    pf, pct, porEtapa, alertas,
+  };
+}
+
+function _crvTablaEtapas(r) {
+  const filas = ETAPAS_ORDEN.map(e => {
+    const p = r.porEtapa[e] || {};
+    const pc = parseFloat(r.pct[e]) || 0;
+    let cuando = '—';
+    if (e === 'R') cuando = 'Al entregar';
+    else if (p.n) cuando = (r.fechaInicio ? _crvFecha(_crvFechaDia(p.ini)) + ' al ' + _crvFecha(_crvFechaDia(p.fin)) : 'Día ' + p.ini + ' al ' + p.fin) + ' (' + p.n + ' trabajos)';
+    return `<tr><td><strong>${ETAPA_LABELS[e] || e}</strong></td><td style="text-align:right">${pc}%</td><td style="text-align:right">${_crvGs(r.pf * pc / 100)}</td><td>${cuando}</td></tr>`;
+  }).join('');
+  return `<table><tr><th>Etapa de pago</th><th style="text-align:right">%</th><th style="text-align:right">Monto</th><th>Trabajos de esa etapa</th></tr>${filas}</table>`;
+}
+
+function cerrarAvisoCronoRevision() {
+  const m = document.getElementById('crono-rev-modal');
+  if (m) m.remove();
+}
+
+// modo: 'aprobado' (recién aprobada), 'ver' (desde una marca), 'imprimir' (antes de imprimir)
+function mostrarAvisoCronoRevision(modo, alImprimir) {
+  if (!cronoPendienteRevision() && modo !== 'aprobado') { if (alImprimir) alImprimir(); return; }
+  cerrarAvisoCronoRevision();
+  const r = resumenRevisionCronograma();
+  const titulo = modo === 'imprimir' ? '⚠️ El cronograma de esta obra está sin revisar'
+               : modo === 'aprobado' ? '✅ Obra aprobada: falta revisar el cronograma'
+               : '⚠️ Cronograma sin revisar';
+  const intro = modo === 'imprimir'
+    ? 'Lo que imprimas ahora puede salir con fechas que todavía no son las finales. Revisá antes:'
+    : 'Antes de imprimir el contrato, el presupuesto y los demás documentos, revisá:';
+  const alertas = r.alertas.map(a => `<div class="crv-alerta">⚠ ${a}</div>`).join('');
+  const m = document.createElement('div');
+  m.id = 'crono-rev-modal';
+  m.innerHTML = `<div class="crv-card" role="dialog" aria-modal="true">
+    <div class="crv-head">${titulo}</div>
+    <div class="crv-body">
+      <div>${intro}</div>
+      <ol>
+        <li><strong>Fecha de inicio de obra:</strong> ${r.fechaInicio ? _crvFecha(r.fechaInicio) : '<span style="color:#B71C1C">sin cargar</span>'}</li>
+        <li><strong>Cronograma:</strong> el orden y la duración de los trabajos${r.fechaFin ? ` (termina el ${_crvFecha(r.fechaFin)}, ${r.diasHabiles} días hábiles)` : ''}.</li>
+        <li><strong>Que las etapas coincidan con los pagos del cliente:</strong></li>
+      </ol>
+      ${_crvTablaEtapas(r)}
+      ${alertas}
+      <div class="crv-nota">Mientras no lo marques como revisado, el cronograma se puede seguir ajustando y los documentos muestran "Cronograma sin revisar" en pantalla (no sale en lo impreso). Al marcarlo revisado, el cronograma queda congelado.</div>
+    </div>
+    <div class="crv-pie">
+      ${modo === 'imprimir'
+        ? `<button class="btn btn-outline btn-sm" data-crv="imprimir">Imprimir igual</button>`
+        : `<button class="btn btn-outline btn-sm" data-crv="cerrar">Revisar después</button>`}
+      <button class="btn btn-outline btn-sm" data-crv="calendario">📅 Fecha de inicio</button>
+      <button class="btn btn-outline btn-sm" data-crv="cronograma">📊 Ir al cronograma</button>
+      <button class="btn btn-primary btn-sm" data-crv="revisado">✓ Ya está revisado</button>
+    </div>
+  </div>`;
+  m.addEventListener('click', ev => {
+    if (ev.target === m) { cerrarAvisoCronoRevision(); return; }
+    const b = ev.target.closest('[data-crv]');
+    if (!b) return;
+    const a = b.getAttribute('data-crv');
+    cerrarAvisoCronoRevision();
+    if (a === 'calendario') showTabPorNombre('calendario');
+    else if (a === 'cronograma') showTabPorNombre('cronograma-plan');
+    else if (a === 'revisado') marcarCronogramaRevisado();
+    else if (a === 'imprimir' && alImprimir) alImprimir();
+  });
+  document.body.appendChild(m);
+}
+
+function marcarCronogramaRevisado() {
+  if (!cronoPendienteRevision()) return;
+  cronoRevision = { revisado: true, fecha: new Date().toISOString(), aprobado: cronoRevision.aprobado || null };
+  if (typeof autosaveSeguimiento === 'function') autosaveSeguimiento();
+  try { if (typeof renderGantt === 'function') renderGantt(); } catch (e) { console.warn(e); }
+  refrescarMarcasCronoRevision();
+  if (typeof mostrarToastGuardado === 'function') mostrarToastGuardado('✓ Cronograma revisado — queda congelado');
+}
+
+function _crvBanner(id, donde) {
+  // donde: elemento ANTES del cual va el aviso (queda fuera de lo que se imprime)
+  let el = document.getElementById(id);
+  if (!cronoPendienteRevision()) { if (el) el.remove(); return; }
+  if (!donde || !donde.parentNode) return;
+  if (!el) {
+    el = document.createElement('div');
+    el.id = id;
+    el.className = 'crono-rev-aviso';
+  }
+  const desde = cronoRevision && cronoRevision.aprobado ? ' La obra se aprobó el ' + _crvFecha(cronoRevision.aprobado) + '.' : '';
+  el.innerHTML = `<span style="font-size:20px">⚠️</span>
+    <span class="crv-txt"><strong>Cronograma sin revisar.</strong>${desde} Verificá la fecha de inicio, el orden de los trabajos y que las etapas coincidan con los pagos.</span>
+    <button class="btn btn-outline btn-sm" onclick="mostrarAvisoCronoRevision('ver')">Ver resumen</button>
+    <button class="btn btn-primary btn-sm" onclick="marcarCronogramaRevisado()">✓ Ya está revisado</button>`;
+  if (el.nextSibling !== donde) donde.parentNode.insertBefore(el, donde);
+}
+
+function refrescarMarcasCronoRevision() {
+  // Barra "Trabajando en"
+  const badge = document.getElementById('barra-proyecto-estado');
+  if (badge) {
+    let chip = document.getElementById('barra-crono-pendiente');
+    if (!chip) {
+      chip = document.createElement('span');
+      chip.id = 'barra-crono-pendiente';
+      chip.textContent = '⚠️ Cronograma sin revisar';
+      chip.title = 'Tocá para ver qué revisar';
+      chip.onclick = () => mostrarAvisoCronoRevision('ver');
+      badge.parentNode.insertBefore(chip, badge.nextSibling);
+    }
+    chip.style.display = cronoPendienteRevision() ? 'inline-block' : 'none';
+  }
+  // Cronograma, Oferta y Documentos
+  const gantt = document.getElementById('gantt-container');
+  _crvBanner('crv-aviso-crono', gantt && gantt.closest('.card'));
+  _crvBanner('crv-aviso-oferta', document.getElementById('oferta-preview'));
+  _crvBanner('crv-aviso-docs', document.getElementById('docRubrosPanel'));
+}
+
+// ── Enganches ──
+(function(){
+  function envolver(nombre, despues) {
+    const orig = window[nombre];
+    if (typeof orig !== 'function') return;
+    window[nombre] = function() {
+      const r = orig.apply(this, arguments);
+      try { despues.apply(this, arguments); } catch (e) { console.warn('[crono-rev] ' + nombre, e); }
+      return r;
+    };
+  }
+
+  // Al aprobar: aviso
+  const origEstado = window.cambiarEstadoProyecto;
+  if (typeof origEstado === 'function') {
+    window.cambiarEstadoProyecto = function(nuevoEstado) {
+      const antes = estadoProyecto;
+      const r = origEstado.apply(this, arguments);
+      try {
+        refrescarMarcasCronoRevision();
+        if (antes === 'no_aprobado' && estadoProyecto === 'aprobado' && cronoPendienteRevision()) {
+          setTimeout(() => mostrarAvisoCronoRevision('aprobado'), 60);
+        }
+      } catch (e) { console.warn('[crono-rev] aprobar', e); }
+      return r;
+    };
+  }
+
+  ['actualizarBarraEstado', 'renderGantt', 'renderOfertaPreview', 'cargarDocumento', 'aplicarProyectoSerializado']
+    .forEach(n => envolver(n, refrescarMarcasCronoRevision));
+
+  // Antes de imprimir un documento del cliente: aviso si está pendiente
+  ['exportarDocumentoPDF', 'abrirOfertaPDF', 'pdfCertCliente', 'exportarPDF'].forEach(n => {
+    const orig = window[n];
+    if (typeof orig !== 'function') return;
+    window[n] = function() {
+      const self = this, args = arguments;
+      if (cronoPendienteRevision()) {
+        mostrarAvisoCronoRevision('imprimir', () => orig.apply(self, args));
+        return;
+      }
+      return orig.apply(self, args);
+    };
+  });
+
+  refrescarMarcasCronoRevision();
+})();
+
 </script>
 
 </body>
