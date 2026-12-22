@@ -22032,7 +22032,28 @@ function rubrosSegunContrato(tip, opts) {
     if (r.isSub) r.sub = r.costo;
     if (r.cant === r.cantOrig) delete r.contrato;
   });
-  return opts.todos ? base : base.filter(r => !r.contrato || r.cant > 0);
+  // 22/12/2026 — un trabajo nuevo del Banco va dentro de su capítulo (Oferta, cómputo, cronograma)
+  const viejos = base.filter(r => r.contrato !== 'nuevo' || r.manual);
+  const nuevos = base.filter(r => r.contrato === 'nuevo' && !r.manual);
+  const idxB = {}; banco.forEach((row, i) => { idxB[row[1]] = i; });
+  const lista = viejos.filter(r => !r.manual);
+  nuevos.forEach(n => {
+    let pos = -1;
+    lista.forEach((r, i) => { if (r.cat === n.cat) pos = i; });
+    if (pos === -1) {
+      const bi = idxB[n.cod] != null ? idxB[n.cod] : 1e9;
+      pos = lista.length - 1;
+      for (let i = 0; i < lista.length; i++) { const ri = idxB[lista[i].cod] != null ? idxB[lista[i].cod] : -1; if (ri > bi) { pos = i - 1; break; } }
+    } else {
+      const bi = idxB[n.cod] != null ? idxB[n.cod] : 1e9;
+      let p2 = lista.findIndex(r => r.cat === n.cat);
+      while (p2 <= pos && p2 !== -1 && (idxB[lista[p2].cod] != null ? idxB[lista[p2].cod] : -1) < bi) p2++;
+      pos = p2 - 1;
+    }
+    lista.splice(pos + 1, 0, n);
+  });
+  viejos.filter(r => r.manual).forEach(r => lista.push(r));
+  return opts.todos ? lista : lista.filter(r => !r.contrato || r.cant > 0);
 }
 
 // Con la lista del contrato activa, todo lo que lee rubrosDelPresupuesto()
@@ -22270,7 +22291,10 @@ function setOfertaVersion(v) { ofertaVersion = v; renderOfertaPreview(); }
 
 // ── Cronograma real, cortes de avance y % de avance ──
 (function(){
-  ['renderGanttReal', 'calcularAvanceObra', 'avanceEtapasCronoReal', 'rubrosPendientesHasta', 'renderCortesAdmin'].forEach(n => {
+  ['renderGanttReal', 'calcularAvanceObra', 'avanceEtapasCronoReal', 'rubrosPendientesHasta', 'renderCortesAdmin',
+   // 22/12/2026 — cronograma de la oferta (plan) y el de la oferta impresa
+   'renderGantt', 'generarCronograma', 'escalarCronogramaAPlazo', 'recalcularSecuenciaCronograma', 'rubrosActivosOrdenados',
+   'categoriasActivasOrdenadas', 'jornalesPorCategoria', 'renderMiniGantt', 'rubroCriticoCronograma'].forEach(n => {
     const orig = window[n];
     if (typeof orig !== 'function') return;
     window[n] = function() { const a = arguments; return conListaContrato(() => orig.apply(this, a)); };
