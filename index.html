@@ -5337,7 +5337,29 @@ function axoRecargarProyectoEnMemoria(){
 // persona sale del campo. Lo que baja de la nube no se pierde: se muestra un
 // momento despues.
 let __axoRepintarPendiente = null;
+// ── NO REPINTAR CON EL BOTON DEL MOUSE APRETADO  (26/12/2026) ─────────
+// Al apretar "Guardar evento" en el Planner, el foco sale del campo y 400 ms
+// despues corria el repintado que habia quedado pendiente del sync. Si el
+// boton se soltaba despues de esos 400 ms, el formulario ya era otro y el
+// navegador descartaba el clic: no se guardaba nada y no salia ningun aviso.
+// Ahora, mientras el boton del mouse (o el dedo) esta apretado, no se repinta;
+// el repintado pendiente corre recien un momento despues de soltar.
+let __axoPunteroAbajo = false;
+document.addEventListener('pointerdown', function(){ __axoPunteroAbajo = true; }, true);
+function __axoSoltoPuntero(){
+  __axoPunteroAbajo = false;
+  setTimeout(function(){
+    if(__axoRepintarPendiente === null) return;
+    if(axoUsuarioEscribiendo()) return;
+    const rec = __axoRepintarPendiente;
+    __axoRepintarPendiente = null;
+    try{ repintarTabActivo(rec); }catch(e){ console.warn('[repintar al soltar]', e); }
+  }, 400);
+}
+document.addEventListener('pointerup', __axoSoltoPuntero, true);
+document.addEventListener('pointercancel', __axoSoltoPuntero, true);
 function axoUsuarioEscribiendo(){
+  if(__axoPunteroAbajo) return true;
   const el = document.activeElement;
   if(!el) return false;
   const tag = (el.tagName||'').toUpperCase();
