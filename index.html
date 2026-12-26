@@ -235,7 +235,9 @@
   .grid-4 { display: grid; grid-template-columns: repeat(4,1fr); gap: 16px; }
   .grid-lista-detalle { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
   @media (max-width: 768px) { .grid-lista-detalle { grid-template-columns: 1fr; } }
-  .grid-planner { display: grid; grid-template-columns: 1fr 320px; gap: 16px; align-items: start; }
+  .grid-planner { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 16px; align-items: start; }
+  /* 26/12/2026: un titulo largo del ARM estiraba el calendario y el panel de Nuevo evento quedaba fuera de la pantalla */
+  .grid-planner > * { min-width: 0; }
   @media (max-width: 768px) { .grid-planner { grid-template-columns: 1fr; } }
 
   /* ── STAT BOXES ──────────────────────────────────────── */
@@ -3560,7 +3562,7 @@ function renderPlanner(){
   const diasEnMes = new Date(anio, mes+1, 0).getDate();
   const hoyStr = new Date().toISOString().split('T')[0];
 
-  let html = `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:1px;background:#e0e0e0;border:1px solid #e0e0e0;border-radius:8px;overflow:hidden">`;
+  let html = `<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:#e0e0e0;border:1px solid #e0e0e0;border-radius:8px;overflow:hidden">`;
   DIAS_SEM.forEach(d => { html += `<div style="background:#1C1C1C;color:#fff;text-align:center;font-size:11px;font-weight:700;padding:6px 2px">${d}</div>`; });
 
   for (let i=0; i<offset; i++) html += `<div style="background:#fafafa;min-height:74px"></div>`;
